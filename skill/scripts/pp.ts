@@ -87,6 +87,8 @@ interface SessionSummary {
   allowedRoots: string[];
   pageSummaries: { id: string; title: string; openFeedback: number }[];
   openFeedback: number;
+  /** Absent from hosts older than 0.4.0. */
+  undeliveredBatches?: number;
 }
 
 const { _: args, flags } = parseArgv(process.argv.slice(2));
@@ -135,6 +137,23 @@ async function restartInto(host: CurrentHost): Promise<void> {
   }
 }
 
+/**
+ * Tell the host the agent has this batch, so a later `pp wait` does not
+ * replay it. Done after printing: a crash before this point replays the batch,
+ * which beats losing it. A host older than 0.4.0 has no such route; it also
+ * never replays, so a 404 is simply ignored.
+ */
+async function markDelivered(id: string, through: number): Promise<void> {
+  try {
+    await api(`/api/sessions/${encodeURIComponent(id)}/delivered`, {
+      method: "POST",
+      body: JSON.stringify({ through }),
+    });
+  } catch (err) {
+    if (!(err instanceof ApiError) || err.status !== 404) throw err;
+  }
+}
+
 function sessionUrl(id: string, pageId?: string): string {
   return `${hostUrl()}/#/s/${encodeURIComponent(id)}${pageId ? `/${encodeURIComponent(pageId)}` : ""}`;
 }
@@ -167,8 +186,14 @@ function summarise(s: SessionSummary): string {
   const pages = s.pageSummaries
     .map((p) => `  - ${p.id}  "${p.title}"${p.openFeedback ? `  (${p.openFeedback} open)` : ""}`)
     .join("\n");
+  const waiting = s.undeliveredBatches ?? 0;
   return [
     `session ${s.id}  "${s.title}"  status=${s.status}  open feedback=${s.openFeedback}`,
+    ...(waiting
+      ? [
+          `${waiting} feedback batch${waiting === 1 ? "" : "es"} sent while no agent was waiting: run pp wait ${s.id}`,
+        ]
+      : []),
     `dir: ${s.dir}`,
     `url: ${sessionUrl(s.id)}`,
     s.allowedRoots.length
@@ -515,6 +540,8 @@ async function main(): Promise<void> {
         const slice = Math.min(25_000, deadline - Date.now());
         let r: {
           timedOut: boolean;
+          /** The batch was sent while no agent was waiting; the host held it. */
+          pending?: boolean;
           event: { type: string; batch?: number; reviewer?: { id: string; name?: string } } | null;
         };
         try {
@@ -542,6 +569,10 @@ async function main(): Promise<void> {
             return;
           }
           if (who) note(`batch #${r.event.batch} from reviewer ${who}`);
+          if (r.pending && r.event.batch)
+            note(
+              `batch #${r.event.batch} was sent while no agent was waiting; the host held it for you`,
+            );
           const q =
             r.event.type === "render.error"
               ? "?kind=error&status=open&format=md"
@@ -549,6 +580,8 @@ async function main(): Promise<void> {
                 ? `?batch=${r.event.batch}&format=md`
                 : "?format=md";
           out(await api<string>(`/api/sessions/${encodeURIComponent(id)}/feedback${q}`));
+          if (r.event.type === "feedback.batch" && r.event.batch)
+            await markDelivered(id, r.event.batch);
           return;
         }
       }

@@ -267,6 +267,10 @@ describe("reviewer tokens over HTTP", () => {
       batch: 1,
       reviewer: { id: chris.id, name: "Chris" },
     });
+    // The CLI acknowledges what it printed; otherwise the next wait replays batch 1.
+    expect(
+      (await app.request("/api/sessions/s/delivered", json("POST", { through: 1 }))).status,
+    ).toBe(200);
 
     // "Done" without feedback also wakes wait.
     const waiting2 = app.request("/api/sessions/s/wait?timeout=5000");

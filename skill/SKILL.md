@@ -53,6 +53,12 @@ is `.claude/skills/plan-presenter/scripts/pp.ts`.)
 Keep turns short: present, wait, act. Do not poll `pp feedback` in a loop;
 `pp wait` already long-polls.
 
+Feedback sent while you were not waiting is not lost. The host outlives your
+process and holds every batch until a `pp wait` picks it up, so after a crash,
+a timeout, or a new session, `$PP wait <id>` returns the oldest held batch at
+once (it says so on stderr); call it again for the next. `$PP status <id>`
+shows how many batches are held.
+
 ## Feedback kinds you will receive
 
 | kind                    | meaning                           | what to do                                              |

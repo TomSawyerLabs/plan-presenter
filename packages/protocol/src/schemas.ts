@@ -142,6 +142,8 @@ export const SessionSummary = SessionManifest.omit({ reviewers: true }).extend({
   dir: z.string(),
   pageSummaries: z.array(PageSummary),
   openFeedback: z.number().int(),
+  /** Batches sent by a human that no `pp wait` has picked up yet. */
+  undeliveredBatches: z.number().int().default(0),
   reviewers: z.array(ReviewerPublic).default([]),
 });
 export type SessionSummary = z.infer<typeof SessionSummary>;
@@ -232,6 +234,13 @@ export const FeedbackFile = z.object({
   version: z.literal(1),
   /** Monotonic; incremented each time the human sends a batch. */
   lastBatch: z.number().int().default(0),
+  /**
+   * The agent's cursor: every batch up to and including this number has been
+   * handed to an agent by `pp wait`. Batches above it were sent while no agent
+   * was waiting (it had died, timed out, or not started yet) and are returned
+   * by the next wait without blocking.
+   */
+  deliveredBatch: z.number().int().default(0),
   items: z.array(Feedback).default([]),
 });
 export type FeedbackFile = z.infer<typeof FeedbackFile>;

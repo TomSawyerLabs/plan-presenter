@@ -72,6 +72,7 @@ const FeedbackQuery = z.object({
   since: z.coerce.number().int().optional(),
 });
 const PageBody = z.object({ source: z.string() });
+const DeliveredBody = z.object({ through: z.number().int().nonnegative() });
 
 export async function createHost(opts: HostOptions): Promise<Host> {
   const store = new SessionStore(opts.root);
@@ -410,12 +411,30 @@ export async function createHost(opts: HostOptions): Promise<Host> {
    * Long-poll for the agent CLI: resolves when a feedback batch is sent, a
    * render error appears, a reviewer marks themselves done (or any feedback
    * changes if `any=1`), or after `timeout` ms with `{timedOut}`.
+   *
+   * Level-triggered for batches: one sent while no agent was waiting (the
+   * agent died, timed out, or had not started) is returned at once with
+   * `pending: true`, oldest first. The agent advances the cursor with
+   * POST …/delivered once it has the batch, so a crash in between replays it.
    */
   app.get("/api/sessions/:id/wait", async (c) => {
     const id = c.req.param("id");
     await store.readManifest(id);
     const any = c.req.query("any") === "1";
     const timeout = Math.min(Number(c.req.query("timeout") ?? 25_000), 120_000);
+    const missed = await store.nextUndeliveredBatch(id);
+    if (missed) {
+      const event: LiveEvent = {
+        type: "feedback.batch",
+        sessionId: id,
+        batch: missed.batch,
+        ...(missed.reviewer && { reviewer: missed.reviewer }),
+      };
+      return c.json({ timedOut: false, pending: true, event });
+    }
+    // No await between the check above and subscribing below: a batch sent
+    // from here on reaches the waiter as a live event, one sent before it was
+    // in the file.
     const event = await new Promise<LiveEvent | null>((resolvePromise) => {
       const set = waiters.get(id) ?? new Set();
       waiters.set(id, set);
@@ -437,7 +456,16 @@ export async function createHost(opts: HostOptions): Promise<Host> {
       };
       set.add(fn);
     });
-    return c.json({ timedOut: event === null, event });
+    return c.json({ timedOut: event === null, pending: false, event });
+  });
+
+  /** The agent has the batches up to `through`; later waits will not replay them. */
+  app.post("/api/sessions/:id/delivered", async (c) => {
+    const id = c.req.param("id");
+    const { through } = DeliveredBody.parse(await c.req.json());
+    const r = await store.markDelivered(id, through);
+    broadcast({ type: "session.changed", sessionId: id });
+    return c.json(r);
   });
 
   // ----------------------------------------------------------------- open

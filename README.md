@@ -215,7 +215,11 @@ snapshot, selected text, targetId}` so it stays attached while other parts of
 the page change, and shows "block changed" when the anchored text was rewritten.
 Kinds: comment, change, question, request (follow-up), approve, reject, answer.
 "Send to agent" stamps pending items with a batch number; `pp wait` returns
-exactly that batch.
+exactly that batch. Delivery is level-triggered: the host keeps a per-session
+cursor of the last batch an agent picked up, so a batch sent while no agent
+was waiting (it crashed, timed out, or had not started) is returned by the
+next `pp wait` immediately, oldest first, instead of waiting for the human to
+send again. `pp status <id>` shows how many batches are held.
 
 ## Security posture (deliberately minimal for now)
 

@@ -82,6 +82,18 @@ export function publicReviewer({ token: _token, ...rest }: Reviewer): ReviewerPu
   return rest;
 }
 
+/**
+ * Batch numbers above the agent's cursor that carry at least one item, oldest
+ * first. A "Send to agent" with nothing pending still bumps `lastBatch`, but
+ * an empty batch is nothing to hand over, so it is not counted.
+ */
+export function undeliveredBatchNumbers(file: FeedbackFile): number[] {
+  const set = new Set<number>();
+  for (const f of file.items)
+    if (f.batch !== null && f.batch > file.deliveredBatch) set.add(f.batch);
+  return [...set].sort((a, b) => a - b);
+}
+
 /** Ownership rule for token-bearing requests: only your own items. */
 function assertOwner(item: Feedback, reviewer: Reviewer | undefined, verb: string): void {
   if (reviewer && item.reviewer?.id !== reviewer.id)
@@ -229,7 +241,7 @@ export class SessionStore {
       reviewers: [],
     };
     await this.writeManifest(manifest);
-    await this.writeFeedbackFile(id, { version: 1, lastBatch: 0, items: [] });
+    await this.writeFeedbackFile(id, { version: 1, lastBatch: 0, deliveredBatch: 0, items: [] });
     return manifest;
   }
 
@@ -297,6 +309,7 @@ export class SessionStore {
       dir: this.sessionDir(id),
       pageSummaries,
       openFeedback: open.length,
+      undeliveredBatches: undeliveredBatchNumbers(fb).length,
       // Browsers get the list but never the tokens.
       reviewers: m.reviewers.map(publicReviewer),
     };
@@ -510,7 +523,7 @@ export class SessionStore {
     if (!existsSync(p)) {
       if (!existsSync(join(this.sessionDir(id), "session.json")))
         throw new NotFound(`session ${id}`);
-      return { version: 1, lastBatch: 0, items: [] };
+      return { version: 1, lastBatch: 0, deliveredBatch: 0, items: [] };
     }
     const parsed = FeedbackFile.safeParse(JSON.parse(await readFile(p, "utf8")));
     if (!parsed.success)
@@ -794,6 +807,37 @@ export class SessionStore {
       await this.applySessionPatch(id, { status: "reviewed" });
       if (reviewer) await this.touch(id, { reviewerId: reviewer.id, submitted: true });
       return { batch, items: pending };
+    });
+  }
+
+  /**
+   * The oldest batch no `pp wait` has picked up yet, with the reviewer who
+   * sent it, or null when the agent is caught up. Lets `wait` answer at once
+   * for feedback that arrived while no agent was listening.
+   */
+  async nextUndeliveredBatch(
+    id: string,
+  ): Promise<{ batch: number; reviewer: ReviewerRef | null } | null> {
+    const file = await this.readFeedbackFile(id);
+    const batch = undeliveredBatchNumbers(file)[0];
+    if (batch === undefined) return null;
+    const first = file.items.find((f) => f.batch === batch);
+    return { batch, reviewer: first?.reviewer ?? null };
+  }
+
+  /**
+   * Advance the agent's cursor: batches up to `through` have been handed to an
+   * agent. Never moves backwards and never past the last batch sent.
+   */
+  markDelivered(id: string, through: number): Promise<{ deliveredBatch: number }> {
+    return this.locked(id, async () => {
+      const file = await this.readFeedbackFile(id);
+      const next = Math.max(file.deliveredBatch, Math.min(through, file.lastBatch));
+      if (next !== file.deliveredBatch) {
+        file.deliveredBatch = next;
+        await this.writeFeedbackFile(id, file);
+      }
+      return { deliveredBatch: next };
     });
   }
 

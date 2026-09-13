@@ -270,6 +270,21 @@ Designed so the UI + host packages can later be embedded natively in t3code.
   `installed.from: 0.2.0`, `hostRestart: none`); the updated SKILL.md/pp.ts carry `invite` /
   `reviewers`. Dev skill on this machine reinstalled. `.worktrees/reviewer-invites` left
   in place for the session that owns it.
+- 2026-09-13: level-triggered delivery (unreleased; lands in 0.4.0). The user asked whether
+  the host should become a persistent daemon so a dead agent finds its answers waiting on
+  resume. It already was one (detached `pp serve`, pid file, feedback on disk), but `pp wait`
+  was edge-triggered: a batch sent while no waiter was attached was only visible via
+  `pp feedback --since N`, and a resumed agent does not know N. Added `deliveredBatch` (agent
+  cursor) to `feedback.json`, `GET /wait` returns the oldest undelivered batch at once with
+  `pending: true`, `POST /delivered {through}` advances the cursor (the CLI calls it after
+  printing, so a crash in between replays rather than drops), `SessionSummary.undeliveredBatches`
+  feeds `pp status`. Empty sends are not counted. Old CLI + new host: the old CLI never
+  acks, so it would see batch 1 replayed on every wait; the updater ships both together and
+  the new CLI ignores a 404 from an old host. Decided against an OS service: the detached
+  process already outlives agents; a service only adds reboot survival at the cost of
+  per-OS installers and a service-aware updater. User-scope autostart is the cheaper step if
+  wanted. Remote agents (other machines) need a configured host URL, a no-spawn ensureHost,
+  and the auth token first.
 
 ## Open questions for the user
 
@@ -302,6 +317,15 @@ Designed so the UI + host packages can later be embedded natively in t3code.
   message is the only signal; consider also surfacing the count in `pp status`.
 - Agent-side hook: auto `pp wait` via a Stop hook (like bulletin-board's async
   rewake) so the agent resumes when feedback arrives without a blocking bash call.
+  Level-triggered wait (2026-09-13) is the prerequisite: the hook asks "anything
+  undelivered?" rather than blocking.
+- Host lifetime beyond the detached process: user-scope autostart at login (Windows
+  scheduled task, macOS LaunchAgent, systemd user unit) if reboot survival for LAN
+  reviewers turns out to matter. Not a system service.
+- Remote agents: `PP_HOST`/config host URL so an agent on another machine talks to the one
+  host, with `ensureHost` refusing to spawn when the URL is not loopback. After auth.
+- UI: show "sent, agent has not picked this up yet" from `undeliveredBatches` so the human
+  knows a dead agent has not read them.
 - Release workflow: tag -> build all platforms -> GitHub Release with installers; then let `pp serve` fetch a release instead of needing a checkout.
 - Move CI runners to Blacksmith once the workflow is stable.
 
