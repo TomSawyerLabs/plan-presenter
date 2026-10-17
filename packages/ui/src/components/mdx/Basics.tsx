@@ -31,6 +31,8 @@ export function useResolveUrl() {
     if (!src || !session?.session) return src;
     if (/^(https?:|data:|blob:|\/\/)/i.test(src) || src.startsWith("/api/")) return src;
     if (src.startsWith("/")) return src;
+    // In-app links (`#/s/<session>/<page>`) and mail/phone links aren't files.
+    if (src.startsWith("#") || /^(mailto|tel):/i.test(src)) return src;
     return session.transport.fileUrl(session.session.id, src) + `?v=${session.assetVersion}`;
   };
 }
