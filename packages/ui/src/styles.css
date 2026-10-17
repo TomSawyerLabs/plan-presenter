@@ -74,17 +74,21 @@ kbd {
   height: 100%;
   display: grid;
   grid-template-rows: auto auto auto 1fr;
-  grid-template-columns: 1fr;
+  /* minmax(0, …): a bare 1fr has an auto minimum, so one unwrappable child
+     (the header) would widen the whole page past a phone's viewport. */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-areas: "header" "banner" "pages" "main";
 }
 .pp-shell-sidebar {
-  grid-template-columns: 1fr minmax(280px, 360px);
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
   grid-template-areas: "header header" "banner banner" "pages pages" "main sidebar";
 }
 @media (max-width: 900px) {
   .pp-shell-sidebar {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto auto auto 1fr 45vh;
+    grid-template-columns: minmax(0, 1fr);
+    /* The panel takes only the height it needs, up to 40vh (see .pp-sidebar),
+       so an empty feedback list doesn't eat half a phone screen. */
+    grid-template-rows: auto auto auto minmax(0, 1fr) auto;
     grid-template-areas: "header" "banner" "pages" "main" "sidebar";
   }
 }
@@ -103,6 +107,8 @@ kbd {
 .pp-title {
   font-size: 1.05rem;
   margin: 0;
+  min-width: 0;
+  flex: 1 1 auto;
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
@@ -163,6 +169,37 @@ kbd {
   .pp-sidebar {
     border-left: 0;
     border-top: 1px solid var(--pp-border);
+    max-height: 40vh;
+  }
+  .pp-sidebar .pp-empty {
+    padding: 12px 20px;
+  }
+}
+
+/* Phones: let the header wrap instead of overflowing, and spend less of a
+   narrow screen on chrome and padding. */
+@media (max-width: 600px) {
+  .pp-header {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding: 6px 10px;
+  }
+  .pp-title {
+    flex-basis: calc(100% - 52px);
+    white-space: normal;
+    font-size: 1rem;
+    line-height: 1.3;
+  }
+  .pp-banner {
+    padding: 6px 10px;
+    font-size: 0.85rem;
+  }
+  .pp-pages {
+    padding: 4px 6px;
+  }
+  .pp-page-tab {
+    padding: 4px 8px;
+    font-size: 0.85rem;
   }
 }
 
@@ -471,6 +508,42 @@ textarea {
   padding: 1px 5px;
   border-radius: 4px;
 }
+@media (max-width: 600px) {
+  .pp-page-wrap {
+    grid-template-columns: 24px minmax(0, 1fr);
+    padding: 12px 10px 96px 4px;
+  }
+  .pp-article {
+    font-size: 0.95rem;
+  }
+  .pp-article h1 {
+    font-size: 1.35rem;
+  }
+  .pp-article h2 {
+    font-size: 1.15rem;
+  }
+  .pp-article h3 {
+    font-size: 1rem;
+  }
+  .pp-article ul,
+  .pp-article ol {
+    padding-left: 1.3em;
+  }
+  /* A wide table scrolls on its own instead of widening the page. */
+  .pp-article table {
+    display: block;
+    overflow-x: auto;
+    font-size: 0.85rem;
+  }
+  .pp-article th,
+  .pp-article td {
+    padding: 4px 6px;
+  }
+  .pp-article :not(pre) > code,
+  .pp-article a {
+    overflow-wrap: anywhere;
+  }
+}
 .pp-code {
   position: relative;
   margin: 0.8em 0;
@@ -542,7 +615,7 @@ textarea {
 }
 .pp-columns {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(var(--pp-col-min, 18rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(var(--pp-col-min, 18rem), 100%), 1fr));
   gap: 16px;
   margin: 0.8em 0;
 }
@@ -579,6 +652,15 @@ textarea {
 .pp-stat-hint {
   color: var(--pp-text-muted);
   font-size: 0.78rem;
+}
+@media (max-width: 600px) {
+  .pp-stat {
+    min-width: 0;
+    padding: 8px 10px;
+  }
+  .pp-stat-value {
+    font-size: 1.3rem;
+  }
 }
 
 .pp-chart {
