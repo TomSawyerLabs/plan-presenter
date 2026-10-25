@@ -24,6 +24,7 @@ import {
   formatFeedbackMarkdown,
   type LiveEvent,
   type Reviewer,
+  type SessionSummary,
 } from "@plan-presenter/protocol";
 import { z } from "zod";
 import { openInFileManager, OpenRefused } from "./open.ts";
@@ -50,6 +51,12 @@ export interface HostOptions {
   uiDir?: string;
   /** Called for every live event; used by embedders that want their own transport. */
   onEvent?: (event: LiveEvent) => void;
+  /**
+   * How long a session still counts as having an agent waiting after its
+   * last `pp wait` long-poll ends. Covers the moment between one poll and the
+   * next, so the UI does not flicker. Default 5000 ms.
+   */
+  waitGraceMs?: number;
 }
 
 export interface Host {
@@ -84,6 +91,10 @@ export async function createHost(opts: HostOptions): Promise<Host> {
   const clients = new Map<unknown, { send: (data: string) => void }>();
   // Long-poll waiters (agent CLI `pp wait`) keyed by session id.
   const waiters = new Map<string, Set<(e: LiveEvent) => void>>();
+  // Sessions whose last waiter left moments ago: `pp wait` re-polls every
+  // 25 s, and the gap between two polls is not the agent going away.
+  const lingering = new Map<string, ReturnType<typeof setTimeout>>();
+  const waitGraceMs = opts.waitGraceMs ?? 5_000;
 
   const broadcast = (event: LiveEvent) => {
     const data = JSON.stringify(event);
@@ -98,6 +109,42 @@ export async function createHost(opts: HostOptions): Promise<Host> {
     if (sid) for (const w of waiters.get(sid) ?? []) w(event);
     opts.onEvent?.(event);
   };
+
+  /** Whether an agent is in `pp wait` on this session (see `waitGraceMs`). */
+  const isAgentWaiting = (id: string) => (waiters.get(id)?.size ?? 0) > 0 || lingering.has(id);
+
+  const addWaiter = (id: string, fn: (e: LiveEvent) => void) => {
+    const was = isAgentWaiting(id);
+    const t = lingering.get(id);
+    if (t !== undefined) {
+      clearTimeout(t);
+      lingering.delete(id);
+    }
+    const set = waiters.get(id) ?? new Set();
+    waiters.set(id, set);
+    set.add(fn);
+    if (!was) broadcast({ type: "agent.waiting", sessionId: id, waiting: true });
+  };
+
+  const removeWaiter = (id: string, fn: (e: LiveEvent) => void) => {
+    const set = waiters.get(id);
+    if (!set?.delete(fn) || set.size > 0) return;
+    waiters.delete(id);
+    lingering.set(
+      id,
+      setTimeout(() => {
+        lingering.delete(id);
+        if (!isAgentWaiting(id))
+          broadcast({ type: "agent.waiting", sessionId: id, waiting: false });
+      }, waitGraceMs),
+    );
+  };
+
+  /** The store's summary plus live host state it cannot see. */
+  const summary = async (id: string, viewer?: Reviewer): Promise<SessionSummary> => ({
+    ...(await store.summary(id, viewer)),
+    agentWaiting: isAgentWaiting(id),
+  });
 
   // Render errors created/reopened by the store (compile errors, viewer
   // reports) wake `pp wait` and refresh the UI.
@@ -198,7 +245,7 @@ export async function createHost(opts: HostOptions): Promise<Host> {
     const summaries = await Promise.all(
       ids.map(async (id) => {
         try {
-          return await store.summary(id);
+          return await summary(id);
         } catch (err) {
           console.warn(`skipping session ${id}:`, (err as Error).message);
           return null;
@@ -214,7 +261,7 @@ export async function createHost(opts: HostOptions): Promise<Host> {
     const body = CreateSession.parse(await c.req.json());
     const m = await store.createSession(body);
     broadcast({ type: "session.changed", sessionId: m.id });
-    return c.json(await store.summary(m.id), 201);
+    return c.json(await summary(m.id), 201);
   });
 
   app.post("/api/sessions/register", async (c) => {
@@ -222,12 +269,12 @@ export async function createHost(opts: HostOptions): Promise<Host> {
     const m = await store.registerExternal(dir);
     watcher.add(resolve(dir));
     broadcast({ type: "session.changed", sessionId: m.id });
-    return c.json(await store.summary(m.id), 201);
+    return c.json(await summary(m.id), 201);
   });
 
   app.get("/api/sessions/:id", async (c) => {
     const id = c.req.param("id");
-    return c.json(await store.summary(id, await reviewerFor(c, id)));
+    return c.json(await summary(id, await reviewerFor(c, id)));
   });
 
   /** "Mark as read": clear this viewer's "updated since you sent" highlights. */
@@ -235,7 +282,7 @@ export async function createHost(opts: HostOptions): Promise<Host> {
     const id = c.req.param("id");
     const me = await reviewerFor(c, id);
     await store.markSeen(id, me);
-    return c.json(await store.summary(id, me));
+    return c.json(await summary(id, me));
   });
 
   app.patch("/api/sessions/:id", async (c) => {
@@ -243,7 +290,7 @@ export async function createHost(opts: HostOptions): Promise<Host> {
     const patch = UpdateSession.parse(await c.req.json());
     await store.updateSession(id, patch);
     broadcast({ type: "session.changed", sessionId: id });
-    return c.json(await store.summary(id));
+    return c.json(await summary(id));
   });
 
   app.delete("/api/sessions/:id", async (c) => {
@@ -357,8 +404,8 @@ export async function createHost(opts: HostOptions): Promise<Host> {
     const q = FeedbackQuery.parse(c.req.query());
     const items = await store.listFeedback(id, q);
     if (q.format === "md") {
-      const summary = await store.summary(id);
-      return c.text(formatFeedbackMarkdown(summary, items, { sessionDir: summary.dir }));
+      const s = await store.summary(id);
+      return c.text(formatFeedbackMarkdown(s, items, { sessionDir: s.dir }));
     }
     return c.json(items);
   });
@@ -448,26 +495,33 @@ export async function createHost(opts: HostOptions): Promise<Host> {
     // No await between the check above and subscribing below: a batch sent
     // from here on reaches the waiter as a live event, one sent before it was
     // in the file.
+    const signal = c.req.raw.signal;
     const event = await new Promise<LiveEvent | null>((resolvePromise) => {
-      const set = waiters.get(id) ?? new Set();
-      waiters.set(id, set);
-      const timer = setTimeout(() => {
-        set.delete(fn);
-        resolvePromise(null);
-      }, timeout);
+      const finish = (e: LiveEvent | null) => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", onAbort);
+        removeWaiter(id, fn);
+        resolvePromise(e);
+      };
+      const timer = setTimeout(() => finish(null), timeout);
+      // The agent was killed mid-poll: stop counting it as waiting now rather
+      // than at the timeout.
+      const onAbort = () => finish(null);
       const fn = (e: LiveEvent) => {
         if (
           e.type === "feedback.batch" ||
           e.type === "render.error" ||
           e.type === "reviewer.submitted" ||
           (any && e.type === "feedback.changed")
-        ) {
-          clearTimeout(timer);
-          set.delete(fn);
-          resolvePromise(e);
-        }
+        )
+          finish(e);
       };
-      set.add(fn);
+      if (signal.aborted) {
+        finish(null);
+        return;
+      }
+      signal.addEventListener("abort", onAbort);
+      addWaiter(id, fn);
     });
     return c.json({ timedOut: event === null, pending: false, event });
   });
@@ -546,6 +600,8 @@ export async function createHost(opts: HostOptions): Promise<Host> {
     stop: async () => {
       await watcher.stop();
       clients.clear();
+      for (const t of lingering.values()) clearTimeout(t);
+      lingering.clear();
     },
   };
 }

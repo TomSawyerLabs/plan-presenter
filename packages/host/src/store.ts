@@ -324,6 +324,9 @@ export class SessionStore {
       pageSummaries,
       openFeedback: open.length,
       undeliveredBatches: undeliveredBatchNumbers(fb).length,
+      deliveredBatch: fb.deliveredBatch,
+      // Live state the store cannot see; the HTTP host fills it in.
+      agentWaiting: false,
       changesSince: baseline?.takenAt ?? null,
       // Browsers get the list but never the tokens.
       reviewers: m.reviewers.map(publicReviewer),

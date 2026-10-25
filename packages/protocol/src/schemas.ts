@@ -160,6 +160,18 @@ export const SessionSummary = SessionManifest.omit({ reviewers: true }).extend({
   /** Batches sent by a human that no `pp wait` has picked up yet. */
   undeliveredBatches: z.number().int().default(0),
   /**
+   * The agent's delivery cursor: every batch up to this one has been handed to
+   * a `pp wait`. Plumbing, never shown: the UI compares its own last send
+   * against it to say whether the agent has that feedback yet.
+   */
+  deliveredBatch: z.number().int().default(0),
+  /**
+   * An agent is in `pp wait` on this session right now, so anything sent
+   * reaches it at once. Live host state, not stored; it changes with an
+   * `agent.waiting` event.
+   */
+  agentWaiting: z.boolean().default(false),
+  /**
    * When this viewer's "changed since" baseline was taken (their last send, or
    * "Mark as read"); null before they have sent anything.
    */
@@ -361,6 +373,15 @@ export const LiveEvent = z.discriminatedUnion("type", [
     batch: z.number().int(),
     /** Present when an invited reviewer sent the batch. */
     reviewer: ReviewerRef.optional(),
+  }),
+  /**
+   * An agent started or stopped waiting (`pp wait`) on this session. Gaps
+   * between one long-poll and the next do not count as stopping.
+   */
+  z.object({
+    type: z.literal("agent.waiting"),
+    sessionId: SessionId,
+    waiting: z.boolean(),
   }),
   /** A reviewer pressed "done" without sending new feedback. */
   z.object({
