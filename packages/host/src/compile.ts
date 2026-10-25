@@ -22,6 +22,7 @@ import {
   BLOCK_TYPE_ATTR,
   BlockIdAllocator,
   KNOWN_COMPONENTS,
+  blockContentHash,
   normaliseExcerpt,
   type BlockInfo,
   type PageFrontmatter,
@@ -81,9 +82,15 @@ function remarkUnknownComponents(collector: UnknownComponent[]) {
 }
 
 function remarkPpBlocks(collector: BlockInfo[]) {
-  return () => (tree: Root) => {
+  return () => (tree: Root, file: { value: unknown }) => {
     const ids = new BlockIdAllocator();
+    const source = String(file.value);
+    // The nearest block at or above each node (preorder: parents come first),
+    // so every block can name the block that encloses it.
+    const blockAt = new Map<unknown, string | undefined>();
     visit(tree, (node, _index, parent) => {
+      const enclosing = parent ? blockAt.get(parent) : undefined;
+      blockAt.set(node, enclosing);
       if (!BLOCK_TYPES.has(node.type)) return;
       // Skip nested paragraphs inside tight list items; the listItem is the anchor.
       if (node.type === "paragraph" && parent && (parent as Parent).type === "listItem") return;
@@ -98,6 +105,12 @@ function remarkPpBlocks(collector: BlockInfo[]) {
         line: { start, end },
         excerpt: normaliseExcerpt(excerptSource),
       };
+      const from = node.position?.start.offset;
+      const to = node.position?.end.offset;
+      if (from !== undefined && to !== undefined)
+        info.hash = blockContentHash(`${node.type} ${source.slice(from, to)}`);
+      if (enclosing) info.parent = enclosing;
+      blockAt.set(node, id);
       collector.push(info);
 
       if (node.type === "mdxJsxFlowElement") {

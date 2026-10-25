@@ -89,7 +89,7 @@ export interface PageViewProps {
 }
 
 export function PageView({ onFocusFeedback, focusedBlockId }: PageViewProps) {
-  const { page, feedback, currentPageId } = useSession();
+  const { page, feedback, currentPageId, session } = useSession();
   // Evaluated module, tagged with the page it came from so a stale one is
   // never rendered for a different page/hash.
   const [evaluated, setEvaluated] = useState<{ key: string; Content: MDXContent } | null>(null);
@@ -184,12 +184,29 @@ export function PageView({ onFocusFeedback, focusedBlockId }: PageViewProps) {
     return () => ro.disconnect();
   }, [recomputeMarkers, Content]);
 
-  // Highlight blocks that have open feedback (CSS hook) and the focused block.
+  // What the agent changed since this viewer last sent feedback: the agent's
+  // answers live in the document, so this is how the human finds them.
+  const changedKey = (
+    session?.pageSummaries.find((p) => p.id === currentPageId)?.changedBlocks ?? []
+  ).join(",");
+
+  // Highlight blocks that have open feedback (CSS hook), the agent's updates,
+  // and the focused block.
   useEffect(() => {
     const root = containerRef.current;
     if (!root) return;
     for (const el of root.querySelectorAll<HTMLElement>(`[${BLOCK_ATTR}]`)) {
-      el.classList.remove("pp-block-open", "pp-block-resolved", "pp-block-focus");
+      el.classList.remove(
+        "pp-block-open",
+        "pp-block-resolved",
+        "pp-block-focus",
+        "pp-block-changed",
+      );
+    }
+    for (const id of changedKey ? changedKey.split(",") : []) {
+      root
+        .querySelector<HTMLElement>(`[${BLOCK_ATTR}="${CSS.escape(id)}"]`)
+        ?.classList.add("pp-block-changed");
     }
     for (const f of pageFeedback) {
       if (!f.anchor.blockId) continue;
@@ -205,7 +222,7 @@ export function PageView({ onFocusFeedback, focusedBlockId }: PageViewProps) {
         el.scrollIntoView({ block: "center", behavior: "smooth" });
       }
     }
-  }, [pageFeedback, focusedBlockId, Content]);
+  }, [pageFeedback, focusedBlockId, Content, changedKey]);
 
   const blockFromElement = (el: HTMLElement): { el: HTMLElement; info: BlockInfo } | null => {
     const blockEl = el.closest<HTMLElement>(`[${BLOCK_ATTR}]`);

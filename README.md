@@ -7,8 +7,10 @@ small set of React components: charts, Mermaid diagrams, media, folder links,
 inline questions). A human opens it in a browser or the desktop app, clicks on
 **any** paragraph, list item, chart, or diagram to leave feedback, and presses
 **Send to agent**. The agent's `pp wait` call returns, with the feedback as
-Markdown pointing at exact source lines. The agent edits the pages in place,
-the UI live-reloads, the agent replies and resolves, and the loop repeats.
+Markdown pointing at exact source lines. The agent answers in the pages
+themselves (edits, answers written where the question was asked, new
+`<Question>`s), the UI live-reloads and marks every block that changed since
+the human sent, and the loop repeats.
 
 ```
 agent ──writes .mdx──▶ session dir ◀──watches── host (Bun) ◀──HTTP/WS──▶ browser / desktop app
@@ -107,7 +109,8 @@ $PP new "My plan" --root "$PWD"     # prints the session dir + URL
 # write <session dir>/pages/01-overview.mdx ...
 $PP review <id> --open              # marks awaiting-review, opens the browser
 $PP wait <id>                       # blocks until the human presses "Send to agent"
-$PP reply <id> <feedbackId> "done"; $PP resolve <id> <feedbackId>
+# answer in the pages, then:
+$PP resolve <id> <feedbackId>...
 ```
 
 To look at the bundled example: `$PP serve`, then register it:
@@ -170,6 +173,7 @@ published from a workstation.
   assets/**          images, video, audio (served read-only)
   data/*.json        chart data
   feedback.json      host-owned; agents may read it directly
+  baseline.json      host-owned; what each viewer had seen at their last send
 ```
 
 Sessions live under `~/.plan-presenter/sessions/<id>` by default, or anywhere
@@ -220,6 +224,16 @@ cursor of the last batch an agent picked up, so a batch sent while no agent
 was waiting (it crashed, timed out, or had not started) is returned by the
 next `pp wait` immediately, oldest first, instead of waiting for the human to
 send again. `pp status <id>` shows how many batches are held.
+
+The agent replies in the document, not in a comment thread. Each block also
+gets a hash of its whole source, and "Send to agent" snapshots those hashes
+for that viewer (the owner, or each invited reviewer separately). Blocks the
+agent adds or changes afterwards are marked **updated** (only the innermost
+changed block, so an edited list item marks the item, not the list), new
+pages are marked **new**, and a banner walks through them with "Show me /
+Next update" until the human presses "Mark as read". The sidebar is the
+human's outbox: it shows open items by default, with resolved history a click
+away.
 
 ## Security posture (deliberately minimal for now)
 

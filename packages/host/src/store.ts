@@ -11,6 +11,7 @@
  *     pages/*.mdx              one page per file; id = filename sans extension
  *     assets/**                images, video, data files; served read-only
  *     feedback.json            FeedbackFile (host-owned)
+ *     baseline.json            BaselineFile: what each viewer had seen at their last send (host-owned)
  *
  * Feedback is persisted to disk on every change so an agent can read it
  * directly (`cat feedback.json`) even if the host dies.
@@ -20,6 +21,7 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/p
 import { existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import {
+  BaselineFile,
   CompiledPage,
   Feedback,
   FeedbackFile,
@@ -40,6 +42,8 @@ import {
   type UpdateFeedback,
   type UpdateReviewer,
   type UpdateSession,
+  type ViewerBaseline,
+  changedBlockIds,
 } from "@plan-presenter/protocol";
 import { compilePage, hashSource } from "./compile.ts";
 
@@ -290,18 +294,28 @@ export class SessionStore {
     for (const key of this.compiled.keys()) if (key.startsWith(`${id}/`)) this.compiled.delete(key);
   }
 
-  async summary(id: string): Promise<SessionSummary> {
+  /**
+   * The session as one viewer sees it: `viewer` is the invited reviewer making
+   * the request, or undefined for the owner. Only the "changed since you sent"
+   * fields differ between viewers.
+   */
+  async summary(id: string, viewer?: Reviewer): Promise<SessionSummary> {
     const m = await this.readManifest(id);
     const pageIds = await this.listPageIds(id);
     const fb = await this.readFeedbackFile(id);
+    const baseline = (await this.readBaselineFile(id)).viewers[viewerKey(viewer)];
     const open = fb.items.filter((f) => f.status === "open");
     const pageSummaries: PageSummary[] = [];
     for (const pid of pageIds) {
       const page = await this.getPage(id, pid);
+      const seen = baseline?.pages[pid];
       pageSummaries.push({
         id: pid,
         title: page.frontmatter.title ?? titleFromId(pid),
         openFeedback: open.filter((f) => f.anchor.pageId === pid).length,
+        // A brand-new page is one update, not one per block.
+        changedBlocks: seen ? changedBlockIds(page.blocks, new Set(seen)) : [],
+        isNew: baseline !== undefined && seen === undefined,
       });
     }
     return {
@@ -310,6 +324,7 @@ export class SessionStore {
       pageSummaries,
       openFeedback: open.length,
       undeliveredBatches: undeliveredBatchNumbers(fb).length,
+      changesSince: baseline?.takenAt ?? null,
       // Browsers get the list but never the tokens.
       reviewers: m.reviewers.map(publicReviewer),
     };
@@ -789,8 +804,13 @@ export class SessionStore {
    * For a reviewer, only their own pending items go, and they are marked
    * submitted.
    */
-  sendBatch(id: string, reviewer?: Reviewer): Promise<{ batch: number; items: Feedback[] }> {
+  async sendBatch(id: string, reviewer?: Reviewer): Promise<{ batch: number; items: Feedback[] }> {
+    // What the human is looking at as they send: the agent's edits from here
+    // on are what the viewer gets highlighted. Compiling may itself take the
+    // lock (render-error bookkeeping), so snapshot before entering it.
+    const snapshot = await this.snapshotBlocks(id);
     return this.locked(id, async () => {
+      await this.writeBaselineUnlocked(id, viewerKey(reviewer), snapshot);
       const file = await this.readFeedbackFile(id);
       // System-reported render errors reach the agent on their own; they are
       // never part of a human batch.
@@ -808,6 +828,55 @@ export class SessionStore {
       if (reviewer) await this.touch(id, { reviewerId: reviewer.id, submitted: true });
       return { batch, items: pending };
     });
+  }
+
+  /**
+   * "Mark as read": the viewer has seen the agent's updates, so the current
+   * pages become their baseline and nothing is highlighted until the next edit.
+   */
+  async markSeen(id: string, viewer?: Reviewer): Promise<void> {
+    const snapshot = await this.snapshotBlocks(id);
+    await this.locked(id, () => this.writeBaselineUnlocked(id, viewerKey(viewer), snapshot));
+  }
+
+  /** Every page's block content hashes, as a baseline for one viewer. */
+  private async snapshotBlocks(id: string): Promise<ViewerBaseline> {
+    const pages: Record<string, string[]> = {};
+    for (const pid of await this.listPageIds(id)) {
+      const page = await this.getPage(id, pid);
+      // A page that failed to compile has no blocks to record. Left out, it
+      // shows as new once fixed, which is right: the viewer never saw it render.
+      if (page.error) continue;
+      pages[pid] = [...new Set(page.blocks.flatMap((b) => (b.hash ? [b.hash] : [])))];
+    }
+    return { takenAt: now(), pages };
+  }
+
+  private baselinePath(id: string): string {
+    return join(this.sessionDir(id), "baseline.json");
+  }
+
+  async readBaselineFile(id: string): Promise<BaselineFile> {
+    const empty: BaselineFile = { version: 1, viewers: {} };
+    const p = this.baselinePath(id);
+    if (!existsSync(p)) return empty;
+    // Only ever a convenience for the viewer: a bad file means "nothing highlighted".
+    try {
+      const parsed = BaselineFile.safeParse(JSON.parse(await readFile(p, "utf8")));
+      return parsed.success ? parsed.data : empty;
+    } catch {
+      return empty;
+    }
+  }
+
+  private async writeBaselineUnlocked(
+    id: string,
+    key: string,
+    baseline: ViewerBaseline,
+  ): Promise<void> {
+    const file = await this.readBaselineFile(id);
+    file.viewers[key] = baseline;
+    await writeJsonAtomic(this.baselinePath(id), file);
   }
 
   /**
@@ -860,6 +929,11 @@ export class SessionStore {
       /* session may be mid-delete */
     }
   }
+}
+
+/** Baseline key: the reviewer's id, or "owner" for the tokenless path. */
+function viewerKey(viewer: Reviewer | undefined): string {
+  return viewer ? `reviewer:${viewer.id}` : "owner";
 }
 
 export function titleFromId(pageId: string): string {

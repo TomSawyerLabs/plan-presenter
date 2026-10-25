@@ -15,6 +15,8 @@
   --pp-warn: #c98500;
   --pp-danger: #d03b3b;
   --pp-danger-bg: #fbe9e9;
+  /* The agent changed this since you last sent feedback. */
+  --pp-updated: #8250df;
   --pp-radius: 8px;
   --pp-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --pp-mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
@@ -31,6 +33,7 @@
     --pp-accent: #3987e5;
     --pp-accent-bg: #1c2f45;
     --pp-danger-bg: #3a2222;
+    --pp-updated: #a47ef0;
   }
 }
 :root[data-theme="dark"] {
@@ -44,6 +47,7 @@
   --pp-accent: #3987e5;
   --pp-accent-bg: #1c2f45;
   --pp-danger-bg: #3a2222;
+  --pp-updated: #a47ef0;
 }
 
 html,
@@ -114,8 +118,10 @@ kbd {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.pp-banner {
+.pp-banners {
   grid-area: banner;
+}
+.pp-banner {
   padding: 8px 14px;
   background: var(--pp-accent-bg);
   border-bottom: 1px solid var(--pp-border);
@@ -983,6 +989,34 @@ textarea {
 }
 .pp-banner-warn {
   background: color-mix(in srgb, var(--pp-warn) 12%, transparent);
+}
+
+/* --- agent updates since the viewer last sent feedback ------------------ */
+.pp-banner-updated {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  background: color-mix(in srgb, var(--pp-updated) 12%, var(--pp-bg-elev));
+}
+.pp-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+.pp-updated-key {
+  padding: 0 4px;
+  border-radius: 3px;
+  box-shadow: -3px 0 0 0 var(--pp-updated);
+  background: color-mix(in srgb, var(--pp-updated) 14%, transparent);
+}
+.pp-block-changed {
+  box-shadow: -3px 0 0 0 var(--pp-updated);
+  background: color-mix(in srgb, var(--pp-updated) 9%, transparent);
+}
+.pp-count-updated {
+  background: var(--pp-updated);
 }
 
 /* --- invited reviewers -------------------------------------------------- */

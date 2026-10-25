@@ -30,6 +30,8 @@ export interface Transport {
   reply(id: string, feedbackId: string, body: string): Promise<Feedback>;
   /** "Send to agent": batch all pending feedback (a reviewer's token sends only theirs). */
   send(id: string): Promise<{ batch: number; items: Feedback[] }>;
+  /** "Mark as read": clear this viewer's "updated since you sent" highlights. */
+  markSeen(id: string): Promise<SessionSummary>;
   /**
    * The invited reviewer this transport speaks for, or null on the owner path
    * (no invite token). See `pp invite`.
@@ -167,6 +169,9 @@ export class HttpTransport implements Transport {
     return this.req<{ batch: number; items: Feedback[] }>(`/api/sessions/${enc(id)}/send`, {
       method: "POST",
     });
+  }
+  markSeen(id: string) {
+    return this.req<SessionSummary>(`/api/sessions/${enc(id)}/seen`, { method: "POST" });
   }
   async me(id: string) {
     if (!this.reviewerToken) return null;

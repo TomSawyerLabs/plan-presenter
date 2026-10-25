@@ -44,6 +44,8 @@ export interface SessionState {
   deleteFeedback: (id: string) => Promise<void>;
   reply: (id: string, body: string) => Promise<Feedback>;
   send: () => Promise<{ batch: number; items: Feedback[] }>;
+  /** Clear the "updated since you sent" highlights: the human has read them. */
+  markSeen: () => Promise<void>;
   /**
    * The invited reviewer this browser speaks for (from a `pp invite` link),
    * or null for the owner. Reviewers see everyone's feedback but can only
@@ -321,6 +323,9 @@ export function SessionProvider({
         await loadSession();
         return r;
       }),
+      markSeen: guarded("Mark as read", async () => {
+        setSession(await transport.markSeen(sessionId));
+      }),
       reviewer,
       setReviewerName: guarded("Your name", async (name) => {
         if (!reviewer) return;
@@ -330,6 +335,7 @@ export function SessionProvider({
       submitReview: guarded("Marking you as done", async () => {
         if (!reviewer) return;
         setReviewer(await transport.submitReview(sessionId, reviewer.id));
+        await loadSession(); // being done also clears their highlights
       }),
       openPath: async (path) => {
         await transport.openPath(sessionId, path);

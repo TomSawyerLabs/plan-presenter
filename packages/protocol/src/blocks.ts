@@ -22,6 +22,43 @@ export function fnv1a(input: string): string {
   return h.toString(16).padStart(8, "0");
 }
 
+/** Content hash of a block's source: any edit changes it, reformatting whitespace does not. */
+export function blockContentHash(source: string): string {
+  return fnv1a(source.replace(/\s+/g, " ").trim());
+}
+
+/**
+ * The blocks to mark as changed, given the hashes a viewer has seen. A block
+ * that is new throughout (a whole new list, a new `<Question>`) is marked as
+ * one; one that changed only in part marks just the parts (an edited list
+ * item, not its list); a container whose own props changed but whose children
+ * did not is marked itself. Blocks without a hash (pages compiled before
+ * hashes existed) never count as changed.
+ */
+export function changedBlockIds(
+  blocks: readonly { id: string; hash?: string; parent?: string }[],
+  seen: ReadonlySet<string>,
+): string[] {
+  const changed = new Set(blocks.filter((b) => b.hash && !seen.has(b.hash)).map((b) => b.id));
+  const ids = new Set(blocks.map((b) => b.id));
+  const children = new Map<string, string[]>();
+  for (const b of blocks)
+    if (b.parent !== undefined) children.set(b.parent, [...(children.get(b.parent) ?? []), b.id]);
+  const kids = (id: string) => children.get(id) ?? [];
+  const whollyChanged = (id: string): boolean => changed.has(id) && kids(id).every(whollyChanged);
+
+  const out: string[] = [];
+  const walk = (id: string): void => {
+    if (!changed.has(id)) return; // a child's edit always changes its parent's hash
+    const changedKids = kids(id).filter((k) => changed.has(k));
+    if (whollyChanged(id) || changedKids.length === 0) out.push(id);
+    else changedKids.forEach(walk);
+  };
+  // Document order: roots in order, each subtree depth first.
+  for (const b of blocks) if (b.parent === undefined || !ids.has(b.parent)) walk(b.id);
+  return out;
+}
+
 export class BlockIdAllocator {
   private seen = new Map<string, number>();
 

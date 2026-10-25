@@ -1,6 +1,8 @@
 /**
- * Right-hand panel: every feedback item for the session, grouped by page,
- * with reply / resolve / delete, plus the "Send to agent" action.
+ * Right-hand panel: the human's outbox. Feedback not yet sent and items the
+ * agent has not handled, grouped by page, plus the "Send to agent" action.
+ * The agent answers in the document itself (see the "updated" highlights),
+ * so resolved history is one click away rather than the default view.
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -16,7 +18,7 @@ export interface FeedbackSidebarProps {
 
 export function FeedbackSidebar({ focusedId, onFocus }: FeedbackSidebarProps) {
   const { session, feedback, pages, setCurrentPage, send, reviewer, submitReview } = useSession();
-  const [filter, setFilter] = useState<"all" | "open" | "resolved">("all");
+  const [filter, setFilter] = useState<"open" | "resolved" | "all">("open");
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<number | null>(null);
   const [marking, setMarking] = useState(false);
@@ -69,7 +71,7 @@ export function FeedbackSidebar({ focusedId, onFocus }: FeedbackSidebarProps) {
         <span className="pp-muted">{human.length}</span>
         <span className="pp-spacer" />
         <div className="pp-seg" role="radiogroup">
-          {(["all", "open", "resolved"] as const).map((f) => (
+          {(["open", "resolved", "all"] as const).map((f) => (
             <button
               key={f}
               type="button"
@@ -127,7 +129,13 @@ export function FeedbackSidebar({ focusedId, onFocus }: FeedbackSidebarProps) {
       </div>
 
       <div className="pp-sidebar-list">
-        {visible.length === 0 && <div className="pp-empty pp-small">Nothing here yet.</div>}
+        {visible.length === 0 && (
+          <div className="pp-empty pp-small">
+            {filter === "open" && human.length > 0
+              ? "Nothing open. The agent's answers are in the document, highlighted as updated."
+              : "Nothing here yet."}
+          </div>
+        )}
         {[...byPage.entries()].map(([pageId, items]) => (
           <section key={pageId} className="pp-fb-group">
             {byPage.size > 1 && (

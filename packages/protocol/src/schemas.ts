@@ -100,6 +100,14 @@ export const BlockInfo = z.object({
   line: z.object({ start: z.number().int(), end: z.number().int() }),
   /** First ~120 chars of the block's text, for humans and agents to locate it. */
   excerpt: z.string(),
+  /**
+   * Hash of the block's whole source (whitespace-normalised). Unlike the id it
+   * changes on any edit, including JSX expression props such as chart data;
+   * the host compares it against the viewer's last send to mark updates.
+   */
+  hash: z.string().optional(),
+  /** Id of the nearest enclosing block (a list item's list, a callout's paragraph's callout). */
+  parent: z.string().optional(),
 });
 export type BlockInfo = z.infer<typeof BlockInfo>;
 
@@ -134,6 +142,13 @@ export const PageSummary = z.object({
   id: PageId,
   title: z.string(),
   openFeedback: z.number().int(),
+  /**
+   * Blocks the agent changed or added since this viewer last pressed "Send to
+   * agent" (innermost changed blocks only). Empty without a baseline.
+   */
+  changedBlocks: z.array(z.string()).default([]),
+  /** The page did not exist when this viewer last sent feedback. */
+  isNew: z.boolean().default(false),
 });
 export type PageSummary = z.infer<typeof PageSummary>;
 
@@ -144,6 +159,11 @@ export const SessionSummary = SessionManifest.omit({ reviewers: true }).extend({
   openFeedback: z.number().int(),
   /** Batches sent by a human that no `pp wait` has picked up yet. */
   undeliveredBatches: z.number().int().default(0),
+  /**
+   * When this viewer's "changed since" baseline was taken (their last send, or
+   * "Mark as read"); null before they have sent anything.
+   */
+  changesSince: z.iso.datetime().nullable().default(null),
   reviewers: z.array(ReviewerPublic).default([]),
 });
 export type SessionSummary = z.infer<typeof SessionSummary>;
@@ -244,6 +264,25 @@ export const FeedbackFile = z.object({
   items: z.array(Feedback).default([]),
 });
 export type FeedbackFile = z.infer<typeof FeedbackFile>;
+
+/**
+ * What one viewer has seen: every page's block hashes at the moment they last
+ * pressed "Send to agent" (or "Mark as read"). The UI marks blocks whose hash
+ * is not in here as updated, so the human finds the agent's answers in the
+ * document instead of in a reply feed.
+ */
+export const ViewerBaseline = z.object({
+  takenAt: z.iso.datetime(),
+  pages: z.record(PageId, z.array(z.string())),
+});
+export type ViewerBaseline = z.infer<typeof ViewerBaseline>;
+
+/** `baseline.json` in the session directory (host-owned). Keyed by `owner` or reviewer id. */
+export const BaselineFile = z.object({
+  version: z.literal(1),
+  viewers: z.record(z.string(), ViewerBaseline).default({}),
+});
+export type BaselineFile = z.infer<typeof BaselineFile>;
 
 // ---------------------------------------------------------------------------
 // API request bodies

@@ -225,7 +225,18 @@ export async function createHost(opts: HostOptions): Promise<Host> {
     return c.json(await store.summary(m.id), 201);
   });
 
-  app.get("/api/sessions/:id", async (c) => c.json(await store.summary(c.req.param("id"))));
+  app.get("/api/sessions/:id", async (c) => {
+    const id = c.req.param("id");
+    return c.json(await store.summary(id, await reviewerFor(c, id)));
+  });
+
+  /** "Mark as read": clear this viewer's "updated since you sent" highlights. */
+  app.post("/api/sessions/:id/seen", async (c) => {
+    const id = c.req.param("id");
+    const me = await reviewerFor(c, id);
+    await store.markSeen(id, me);
+    return c.json(await store.summary(id, me));
+  });
 
   app.patch("/api/sessions/:id", async (c) => {
     const id = c.req.param("id");
@@ -286,6 +297,8 @@ export async function createHost(opts: HostOptions): Promise<Host> {
     const rid = c.req.param("rid");
     const me = await ownReviewer(c, id, rid);
     const r = await store.submitReview(id, rid);
+    // Done reviewing means they have read what is there.
+    await store.markSeen(id, r);
     broadcast({ type: "reviewer.submitted", sessionId: id, reviewer: reviewerRef(r) });
     broadcast({ type: "session.changed", sessionId: id });
     return c.json(me ? publicReviewer(r) : r);

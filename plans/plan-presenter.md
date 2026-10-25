@@ -388,3 +388,70 @@ identified by a unique URL, so the agent knows who said what.
       the usage text into a `USAGE` constant; the invite/reviewers commands were re-attached
       there). `pp wait` now reports `reviewer.submitted` ("Reviewer X marked their review
       done") and names the reviewer on a batch. Full `bun run check` green after the rebase.
+
+## Respond in the document, not the feed (2026-10-24)
+
+**Ask (Cameron):** "I'm not a fan of the feed of comments on the right. I don't go
+back and read those... I just noticed I'm missing a bunch of context the agents have
+been trying to give me. The main responses should go back via the agent that was
+tasked with looking at the feedback. It can decide if there were questions that
+needed answering, clarifications, or just direct changes to the plan/document."
+
+**Evidence:** `~/.plan-presenter/sessions/sentinel-t3-dev/feedback.json` has ~45
+resolved items, each with an agent `pp reply`. Several carry content that exists
+nowhere in the pages ("I cannot mint Cloudflare tokens with the credentials I hold",
+"Settled from source: the server reads T3CODE_HOST / T3CODE_PORT", the OAuth callback
+port detail). Resolved items are what the sidebar shows least, so this is exactly the
+context that was missed.
+
+**Decisions**
+
+- The document is the response channel. For each item the agent changes the page
+  (the edit is the answer), writes the answer to a question into the page where it
+  was asked, or asks back with a `<Question>` placed next to the block. Anything the
+  human needs to read goes in a page; anything that does not matter is not said.
+- `pp reply` leaves the agent loop (SKILL.md, digest footer). The command stays for
+  compatibility and prints a reminder that replies are easy to miss.
+- The human finds the agent's responses through **"changed since you sent"
+  highlighting**: at each "Send to agent" (and "I'm done reviewing") the host
+  snapshots every page's block content hashes for that viewer (owner or invited
+  reviewer) into `baseline.json`. Changed blocks are marked **updated**, pages not in
+  the snapshot **new**. A banner counts the updates with "Show me / Next update" and
+  "Mark as read" (rebaselines to now). Marking rule (`changedBlockIds`): a block new
+  throughout (a new `<Question>`, a rewritten list) is marked whole; one changed in
+  part marks only the changed parts (an edited list item, not its list); a container
+  whose own props changed but not its children is marked itself.
+- Block content hash = FNV-1a of the block's whitespace-normalised source slice, so
+  chart data in JSX expressions counts too (block ids hash only a 120-char text
+  excerpt, which would miss those).
+- The sidebar stays as the human's outbox (unsent drafts + items the agent has not
+  handled) and defaults to the "open" filter; resolved history is one click away.
+
+**Progress**
+
+- [x] protocol: `BlockInfo.hash` + `parent`, `PageSummary.changedBlocks/isNew`,
+      `SessionSummary.changesSince`, `BaselineFile`, `changedBlockIds`
+- [x] host: compile hashes, baseline on send / reviewer done, `POST /seen`, per-viewer
+      diff in `summary(id, viewer)`; `packages/host/test/updates.test.ts` (12 tests)
+- [x] UI: updated-block highlight (violet `--pp-updated`), tab badges, banner with
+      Show me / Next update / Mark as read, sidebar defaults to "open". Banners now
+      share one `.pp-banners` grid cell; before, two banners at once overlapped.
+- [x] skill: SKILL.md "Answer in the document" section + kinds table, digest footer,
+      `pp reply` stderr reminder, README; dev skill reinstalled
+- [x] verified on a scratch host (port 27498): a send, then an agent edit of a
+      paragraph + list item, a new `<Question>` and a new page gave "updated 4 places
+      ... (11:07 PM PDT)", tabs "Overview 3" / "Risks new"; Next walked all four and
+      wrapped; Mark as read cleared everything. `bun run check`: 104 pass.
+- [ ] Cameron restarts the running host (port 27411, 4 viewers connected) to pick
+      this up; not done by the agent so open review tabs are not interrupted.
+
+**Findings**
+
+- The first rule ("innermost changed block") marked only the inner paragraph of a
+  brand-new `<Question>`; replaced by the whole / part / own-props rule above.
+- The t3 preview tab could not take screenshots (snapshot timed out every time) and,
+  being unpainted, froze the 120 ms box-shadow transition, so `getComputedStyle`
+  read "no shadow" on freshly marked blocks. With `transition: none` the styles were
+  right. Not a bug in the UI.
+- Sessions with pages compiled before this change have no hashes in old anchors;
+  only live compiles matter, and every page is recompiled on host start.
