@@ -101,7 +101,7 @@ export function formatFeedbackMarkdown(
   }
   lines.push(
     "---",
-    'To respond: `pp reply <session> <id> "..."`, `pp resolve <session> <id>`; edit the .mdx files in place (the UI live-reloads); then `pp review <session>` and `pp wait <session>` for the next round.',
+    "To respond: answer each item in the .mdx pages where it was asked (the human reads the pages, which mark your edits as updated, not replies); ask back with a <Question> next to the block; then `pp resolve <session> <id>...`, `pp review <session>` and `pp wait <session>` for the next round.",
     "",
   );
   return lines.join("\n");

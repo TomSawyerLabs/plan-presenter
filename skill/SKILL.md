@@ -7,7 +7,8 @@ description: Present a plan, analysis, data, or design to the human in a rich cl
 
 You write `.mdx` pages into a session directory; the human reviews them in a
 browser (or the desktop app) and clicks on anything to leave feedback; you read
-the feedback, edit the pages in place (the UI live-reloads), reply, and repeat.
+the feedback, answer it by editing the pages in place (the UI live-reloads and
+marks what you changed), and repeat.
 
 The `pp` CLI in this skill's `scripts/` is the only interface you need:
 
@@ -45,9 +46,10 @@ is `.claude/skills/plan-presenter/scripts/pp.ts`.)
    until the human presses **Send to agent**, then prints their feedback as
    Markdown with page paths, line ranges, block excerpts, and any selected text.
    Exit code 3 means timed out with nothing sent.
-6. **Act**: edit the `.mdx` in place, fix what was asked, then for each item
-   `$PP reply <id> <feedbackId> "what you did"` and `$PP resolve <id> <feedbackId>`.
-   Unresolved items stay visible to the human. Then go to step 4 again.
+6. **Act**: answer every item **in the pages** (see "Answer in the document"
+   below), then `$PP resolve <id> <feedbackId>...` for each item you handled.
+   Leave an item open only while you still owe the human something on it.
+   Then go to step 4 again.
 7. **Finish**: `$PP close <id>` when the plan is accepted.
 
 Keep turns short: present, wait, act. Do not poll `pp feedback` in a loop;
@@ -59,16 +61,43 @@ a timeout, or a new session, `$PP wait <id>` returns the oldest held batch at
 once (it says so on stderr); call it again for the next. `$PP status <id>`
 shows how many batches are held.
 
+## Answer in the document
+
+The human reads the pages, not a comment thread. Each "Send to agent" records
+what they had seen; afterwards the UI marks every block you add or change as
+**updated**, with a "Show me / Next update" walk through them, and marks new
+pages **new**. So your edits _are_ your reply, and the human finds them. A
+reply posted with `pp reply` sits in a sidebar the human does not read: never
+put anything there that they need.
+
+For each item, decide what it needs, and put the result where it was asked:
+
+- **A change**: make it. The edited block is the answer.
+- **A question or a request for clarification**: write the answer into the
+  page at that spot, as part of the plan (expand the paragraph, add a sentence,
+  a table row, a short `<Callout kind="note">`). If the question exposed a gap,
+  the plan was missing it; fix the plan, do not just explain it.
+- **Something you cannot do, disagree with, or that is now the human's job**:
+  say so in the page where it applies (a `<Callout kind="warning">`, a "For you
+  to do" list), with the reason.
+- **You need a decision or more detail from them**: ask with a `<Question>`
+  right next to the block, so the answer comes back as an `ANSWER` item.
+- **Nothing to do** (an approval, a remark you agree with): resolve it and say
+  nothing.
+
+A short "What changed this round" list at the top of the first page helps when
+a round touched many pages; it does not replace answering in place.
+
 ## Feedback kinds you will receive
 
-| kind                    | meaning                           | what to do                                              |
-| ----------------------- | --------------------------------- | ------------------------------------------------------- |
-| `COMMENT`               | a remark                          | acknowledge or fold into the plan                       |
-| `CHANGE REQUESTED`      | edit this block                   | edit the source lines, reply with what changed, resolve |
-| `QUESTION`              | explain/clarify                   | reply inline (`pp reply`) and/or expand the page        |
-| `FOLLOW-UP REQUEST`     | do extra work                     | do it (possibly a new page), reply, resolve             |
-| `APPROVED` / `REJECTED` | sign-off per block                | respect it; rejected blocks need a new approach         |
-| `ANSWER`                | reply to a `<Question>` you posed | read `Selected:` / `Text:` and proceed                  |
+| kind                    | meaning                           | what to do                                               |
+| ----------------------- | --------------------------------- | -------------------------------------------------------- |
+| `COMMENT`               | a remark                          | fold it into the plan, or resolve if nothing changes     |
+| `CHANGE REQUESTED`      | edit this block                   | edit the source lines, resolve                           |
+| `QUESTION`              | explain/clarify                   | write the answer into the page at that spot, resolve     |
+| `FOLLOW-UP REQUEST`     | do extra work                     | do it, show the result in the pages, resolve             |
+| `APPROVED` / `REJECTED` | sign-off per block                | respect it; rejected blocks need a new approach          |
+| `ANSWER`                | reply to a `<Question>` you posed | read `Selected:` / `Text:`, record the decision, resolve |
 
 Each item carries `id`, the page file path, `lines a-b`, the block type and a
 text excerpt, and `Selected text` when the human highlighted a phrase. Use the
@@ -145,7 +174,7 @@ pp review <session> [--open] [--force]   status -> awaiting-review (refuses with
 pp wait <session> [--timeout 9m] [--any] block until "Send to agent"; prints feedback
 pp errors <session> [--all]              render errors waiting for you
 pp feedback <session> [--open] [--batch N] [--since N] [--json]
-pp reply <session> <id> "<text>"         reply (marks acknowledged)
+pp reply <session> <id> "<text>"         sidebar reply (rarely read; answer in the page instead)
 pp resolve <session> <id>...             mark resolved
 pp ack <session> <id>...                 mark acknowledged
 pp close <session>                       status -> closed

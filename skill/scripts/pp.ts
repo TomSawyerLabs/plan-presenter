@@ -58,7 +58,7 @@ const USAGE = `pp - agent CLI for plan-presenter
   pp wait <session> [--timeout 9m] [--any] block until the human sends feedback; prints it
   pp errors <session> [--all]              render errors (compile/mermaid/chart/asset/...)
   pp feedback <session> [--open|--batch N|--since N|--json]
-  pp reply <session> <id> "<text>"         reply to a feedback item (marks it acknowledged)
+  pp reply <session> <id> "<text>"         sidebar reply (rarely read; answer in the page instead)
   pp resolve <session> <id>...             mark items resolved
   pp ack <session> <id>...                 mark items acknowledged
   pp close <session>                       close the session
@@ -625,6 +625,7 @@ async function main(): Promise<void> {
         { method: "POST", body: JSON.stringify({ author: "agent", body }) },
       );
       out(`replied to ${fid}`);
+      note("the human reads the pages, not replies; anything they need belongs in the page.");
       return;
     }
 
