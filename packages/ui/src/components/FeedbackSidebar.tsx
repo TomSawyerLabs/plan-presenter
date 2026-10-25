@@ -7,6 +7,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Feedback } from "@plan-presenter/protocol";
+import { sendStatus } from "../send-status.ts";
 import { useSession } from "../state.tsx";
 import { KIND_ICON, KIND_LABEL } from "./FeedbackComposer.tsx";
 import { reviewerName } from "./SessionView.tsx";
@@ -20,15 +21,18 @@ export function FeedbackSidebar({ focusedId, onFocus }: FeedbackSidebarProps) {
   const { session, feedback, pages, setCurrentPage, send, reviewer, submitReview } = useSession();
   const [filter, setFilter] = useState<"open" | "resolved" | "all">("open");
   const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState<number | null>(null);
+  // The last send from this tab: how many items, and the batch they went in
+  // (plumbing only, compared against the host's delivery cursor; never shown).
+  const [sent, setSent] = useState<{ count: number; batch: number } | null>(null);
   const [marking, setMarking] = useState(false);
 
   // System-reported render errors are for the agent, not the human.
   const human = useMemo(() => feedback.filter((f) => f.author !== "system"), [feedback]);
   // A reviewer's "send" only carries their own items, so count only those.
-  const pending = human.filter(
-    (f) => f.batch === null && (!reviewer || f.reviewer?.id === reviewer.id),
-  );
+  const mine = human.filter((f) => !reviewer || f.reviewer?.id === reviewer.id);
+  const pending = mine.filter((f) => f.batch === null);
+  // Live: flips to "Your agent has them" when an agent starts waiting or picks them up.
+  const status = sendStatus({ sent, items: mine, session });
   const visible = useMemo(
     () =>
       human
@@ -53,8 +57,7 @@ export function FeedbackSidebar({ focusedId, onFocus }: FeedbackSidebarProps) {
     setSending(true);
     try {
       const r = await send();
-      setSent(r.batch);
-      setTimeout(() => setSent(null), 4000);
+      setSent({ count: r.items.length, batch: r.batch });
     } catch {
       /* shown by the session notice */
     } finally {
@@ -95,10 +98,12 @@ export function FeedbackSidebar({ focusedId, onFocus }: FeedbackSidebarProps) {
         >
           Send to agent {pending.length > 0 && <span className="pp-count">{pending.length}</span>}
         </button>
-        {sent !== null && (
-          <div className="pp-status-ok">Sent batch #{sent}. The agent will pick it up.</div>
+        {pending.length === 0 && status !== null && (
+          <div className="pp-status-ok" role="status">
+            {status}
+          </div>
         )}
-        {pending.length === 0 && sent === null && (
+        {pending.length === 0 && status === null && (
           <div className="pp-muted pp-small">Click anything on the page to add feedback.</div>
         )}
         {reviewer &&
@@ -228,7 +233,6 @@ function FeedbackCard({
               ? `#${item.anchor.targetId}`
               : "page"}
         </span>
-        {item.batch !== null && <span className="pp-muted pp-small">batch {item.batch}</span>}
         {item.reviewer && (
           <span className="pp-tag pp-tag-reviewer">
             {me && item.reviewer.id === me.id ? "you" : reviewerName(item.reviewer)}

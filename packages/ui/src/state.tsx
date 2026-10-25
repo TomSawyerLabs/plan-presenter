@@ -259,6 +259,9 @@ export function SessionProvider({
         case "reviewer.submitted":
           loadSession().catch(fail);
           break;
+        case "agent.waiting":
+          setSession((prev) => (prev ? { ...prev, agentWaiting: e.waiting } : prev));
+          break;
       }
     });
     return () => {
