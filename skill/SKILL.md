@@ -43,23 +43,31 @@ is `.claude/skills/plan-presenter/scripts/pp.ts`.)
      the person for one on first visit. `$PP reviewers <id>` shows who has opened
      their link and who has pressed "I'm done".
 5. **Wait**: `$PP wait <id>` blocks (up to 9 minutes, re-run to keep waiting)
-   until the human presses **Send to agent**, then prints their feedback as
-   Markdown with page paths, line ranges, block excerpts, and any selected text.
-   Exit code 3 means timed out with nothing sent.
-6. **Act**: answer every item **in the pages** (see "Answer in the document"
-   below), then `$PP resolve <id> <feedbackId>...` for each item you handled.
-   Leave an item open only while you still owe the human something on it.
-   Then go to step 4 again.
+   until the human presses **Send to agent**, then prints what they just sent
+   as Markdown with page paths, line ranges, block excerpts, and any selected
+   text. Exit code 3 means timed out with nothing sent. To the human, a send is
+   just "ready, go"; it is not your unit of work.
+6. **Act**: work from the open items, `$PP feedback <id> --open`: everything
+   the human has not seen handled, including items from earlier sends you left
+   open, not only what this wait printed. Answer each item **in the pages** (see
+   "Answer in the document" below), then `$PP resolve <id> <feedbackId>...` for
+   each one you handled. Leave an item open only while you still owe the human
+   something on it. Then go to step 4 again.
 7. **Finish**: `$PP close <id>` when the plan is accepted.
 
 Keep turns short: present, wait, act. Do not poll `pp feedback` in a loop;
 `pp wait` already long-polls.
 
 Feedback sent while you were not waiting is not lost. The host outlives your
-process and holds every batch until a `pp wait` picks it up, so after a crash,
-a timeout, or a new session, `$PP wait <id>` returns the oldest held batch at
-once (it says so on stderr); call it again for the next. `$PP status <id>`
-shows how many batches are held.
+process and holds every send until a `pp wait` picks it up, so after a crash,
+a timeout, or a new session, `$PP wait <id>` returns the oldest held send at
+once (it says so on stderr); call it again for the next, or just read
+`$PP feedback <id> --open`. `$PP status <id>` shows how many sends are held.
+
+The human sees whether you are listening. After they press Send, the UI says
+"Your agent has them." while you are in `pp wait` (or once you have picked the
+send up), and otherwise "Saved. Your agent will see them next time it checks."
+So when you are ready for feedback, be in `pp wait`.
 
 ## Answer in the document
 

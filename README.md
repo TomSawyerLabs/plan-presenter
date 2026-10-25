@@ -204,7 +204,7 @@ only sees "Couldn't render this diagram. The agent has been notified."
 ## Nothing is silently lost
 
 Every feedback item is saved to the host the moment it is submitted; "Send to
-agent" only groups what is already saved into a batch. The UI polls the host
+agent" only tells the agent that what is already saved is ready. The UI polls the host
 every few seconds, so a crashed or hung host shows a full-width "lost the
 connection" banner within seconds, and any write that fails shows a "NOT
 saved" notice while keeping the text in place to retry. Server-side, writes to
@@ -218,12 +218,23 @@ source line range at compile time. Feedback anchors to `{page, blockId, block
 snapshot, selected text, targetId}` so it stays attached while other parts of
 the page change, and shows "block changed" when the anchored text was rewritten.
 Kinds: comment, change, question, request (follow-up), approve, reject, answer.
-"Send to agent" stamps pending items with a batch number; `pp wait` returns
-exactly that batch. Delivery is level-triggered: the host keeps a per-session
-cursor of the last batch an agent picked up, so a batch sent while no agent
-was waiting (it crashed, timed out, or had not started) is returned by the
-next `pp wait` immediately, oldest first, instead of waiting for the human to
-send again. `pp status <id>` shows how many batches are held.
+To the human, "Send to agent" is just "ready, go": the agent can read every
+item at any time and resolves them one by one, working from the open items
+(`pp feedback <id> --open`). Internally a send stamps the pending items with a
+batch number, which the UI never shows; `pp wait` returns exactly that batch.
+Delivery is level-triggered: the host keeps a per-session cursor of the last
+batch an agent picked up, so a batch sent while no agent was waiting (it
+crashed, timed out, or had not started) is returned by the next `pp wait`
+immediately, oldest first, instead of waiting for the human to send again.
+`pp status <id>` shows how many batches are held.
+
+The sidebar tells the human what actually happened: "Sent 3 comments. Your
+agent has them." when an agent is in `pp wait` on the session (or has since
+picked the send up), otherwise "Saved. Your agent will see them next time it
+checks.", and it updates live. The host knows this from its open long-polls:
+the session summary carries `agentWaiting` (with a few seconds' grace between
+one 25 s poll and the next) and `deliveredBatch`, and an `agent.waiting` event
+announces each change.
 
 The agent replies in the document, not in a comment thread. Each block also
 gets a hash of its whole source, and "Send to agent" snapshots those hashes

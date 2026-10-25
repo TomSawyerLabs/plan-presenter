@@ -455,3 +455,37 @@ context that was missed.
   right. Not a bug in the UI.
 - Sessions with pages compiled before this change have no hashes in old anchors;
   only live compiles matter, and every page is recompiled on host start.
+
+## Honest "Send to agent" (2026-10-25, branch `honest-send`)
+
+**Ask:** the sidebar said "Sent batch #N. The agent will pick it up." That is false
+when no agent is in `pp wait` (the host only holds the batch), and batch numbers mean
+nothing to the human: the agent can read every item and resolves them one by one, so a
+send is just "ready, go".
+
+**Decisions**
+
+- After a send the sidebar says "Sent N comments." plus "Your agent has them." when an
+  agent is in `pp wait` on the session or the delivery cursor has reached that send,
+  otherwise "Saved. Your agent will see them next time it checks." It updates live and,
+  after a reload, still reports this viewer's items no agent has picked up.
+- The host knows from its open long-polls: `SessionSummary.agentWaiting` (live, not
+  stored) and an `agent.waiting` event on each change. A 5 s grace (`waitGraceMs`)
+  bridges the gap between one 25 s poll and the next; a poll whose client disconnects
+  stops counting at once (Bun aborts `Request.signal`, covered by a test).
+  `SessionSummary.deliveredBatch` exposes the cursor so the UI can tell when its own
+  send was picked up.
+- Batch numbers are gone from the UI (the per-item "batch N" label too). Batches stay
+  internal: the `pp wait` cursor and the "updated since you sent" baseline need them.
+- SKILL.md: agents work from `pp feedback <id> --open`, not only what a wait printed.
+
+**Progress**
+
+- [x] host + protocol, tests in `packages/host/test/delivery.test.ts`
+- [x] UI: `packages/ui/src/send-status.ts` (pure, tested) used by the sidebar
+- [x] SKILL.md + README
+- [x] verified on a scratch host (port 27497): Send with no agent showed "Sent 2
+      comments. Saved. Your agent will see them next time it checks."; after a held
+      pickup + an agent long-poll it flipped live to "Your agent has them."
+- [ ] merge `honest-send` into master and restart the running host (port 27411) —
+      left to Cameron
