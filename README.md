@@ -98,7 +98,9 @@ bun run skill/scripts/install.ts    # installs the skill to ~/.claude/skills/pla
 
 The installer records the checkout in `~/.plan-presenter/config.json`, so
 `pp serve` runs the host from source (serving `packages/ui/dist`) instead of
-the prebuilt binary.
+the prebuilt binary. A development install (`version.json` channel `dev`) never
+self-updates, so re-run `bun run skill/scripts/install.ts` after changing the
+skill.
 
 Then, as an agent (or by hand):
 
@@ -162,7 +164,8 @@ git tag v0.1.0 && git push origin v0.1.0
 `.github/workflows/release.yml` checks the tag against `package.json`, runs the
 full CI with stable desktop builds, and creates a GitHub Release carrying the
 host binaries, the desktop installers, and the skill bundle. Nothing is
-published from a workstation.
+published from a workstation. Agents push a release tag only after the
+maintainer has approved that specific tag.
 
 ## Session layout (what the agent writes)
 
