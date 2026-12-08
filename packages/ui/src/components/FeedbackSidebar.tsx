@@ -188,9 +188,9 @@ function FeedbackCard({
   orphaned: boolean;
   onFocus: () => void;
 }) {
-  const { updateFeedback, deleteFeedback, reply, reviewer: me } = useSession();
-  // The owner path may act on anything; an invited reviewer only on their own.
-  const own = !me || item.reviewer?.id === me.id;
+  const { updateFeedback, deleteFeedback, reply, reviewer: me, canModerate } = useSession();
+  // The owner and moderators may act on anything; a reviewer only on their own.
+  const own = canModerate || item.reviewer?.id === me?.id;
   const [replyText, setReplyText] = useState("");
   const [replying, setReplying] = useState(false);
   const ref = useRef<HTMLDivElement>(null);

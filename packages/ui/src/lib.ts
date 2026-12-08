@@ -11,7 +11,9 @@ export { App } from "./App.tsx";
 export { SessionProvider, useSession, useSessionOptional, type SessionState } from "./state.tsx";
 export {
   HttpTransport,
+  CloudTransport,
   TransportError,
+  type CloudApi,
   type Transport,
   type HttpTransportOptions,
 } from "./transport.ts";

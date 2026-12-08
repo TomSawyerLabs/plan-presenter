@@ -13,7 +13,7 @@ import type {
 import { useState, type SyntheticEvent } from "react";
 import { useSessionOptional } from "../../state.tsx";
 import { blockIdOf, RenderProblem } from "../RenderProblem.tsx";
-import { hrefToPath, isLocalPathHref } from "./Folder.tsx";
+import { LocalPath, hrefToPath, isLocalPathHref } from "./Folder.tsx";
 import { Mermaid } from "./Mermaid.tsx";
 
 type DataAttrs = { [attr: `data-${string}`]: string | undefined };
@@ -98,22 +98,9 @@ export function Anchor(props: AnchorHTMLAttributes<HTMLAnchorElement>) {
   const href = props.href ?? "";
   if (href && isLocalPathHref(href)) {
     const path = hrefToPath(href);
-    return (
-      <a
-        {...props}
-        href={href}
-        className="pp-local-link"
-        data-pp-interactive=""
-        onClick={(e) => {
-          e.preventDefault();
-          session
-            ?.openPath(path)
-            .catch((err) => alert(`Could not open ${path}: ${(err as Error).message}`));
-        }}
-      >
-        {props.children}
-      </a>
-    );
+    if (session?.transport.mode === "cloud")
+      return <LocalPath path={path}>{props.children}</LocalPath>;
+    return <LocalLink {...props} href={href} path={path} />;
   }
   const external = /^https?:\/\//i.test(href);
   return (
@@ -124,6 +111,32 @@ export function Anchor(props: AnchorHTMLAttributes<HTMLAnchorElement>) {
       rel={external ? "noreferrer noopener" : props.rel}
       data-pp-interactive=""
     />
+  );
+}
+
+/** A link that opens a path on the host machine, with failures shown inline. */
+function LocalLink(props: AnchorHTMLAttributes<HTMLAnchorElement> & { path: string }) {
+  const { path, ...rest } = props;
+  const session = useSessionOptional();
+  const [failure, setFailure] = useState<string | null>(null);
+  return (
+    <>
+      <a
+        {...rest}
+        className="pp-local-link"
+        data-pp-interactive=""
+        onClick={(e) => {
+          e.preventDefault();
+          session
+            ?.openPath(path)
+            .then(() => setFailure(null))
+            .catch((err) => setFailure(`Could not open ${path}: ${(err as Error).message}`));
+        }}
+      >
+        {props.children}
+      </a>
+      {failure && <span className="pp-status-err"> {failure}</span>}
+    </>
   );
 }
 

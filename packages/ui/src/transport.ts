@@ -2,23 +2,38 @@
  * Transport: everything the UI needs from a host, behind one interface.
  *
  * `HttpTransport` talks to the standalone Bun host over fetch + WebSocket.
- * An embedder (e.g. t3code) can implement `Transport` over its own RPC and
- * pass it to `<PlanPresenter transport={...} />`.
+ * `CloudTransport` talks to a Cloudflare instance (same REST API, plus
+ * groups, members and agent tokens; one socket per open session; sign-in by
+ * Cloudflare Access). An embedder (e.g. t3code) can implement `Transport`
+ * over its own RPC and pass it to `<PlanPresenter transport={...} />`.
  */
 
 import type {
+  AgentToken,
+  CloudMe,
   CompiledPage,
   CreateFeedback,
+  CreateGroup,
+  CreatedAgentToken,
   Feedback,
+  Group,
+  GroupRole,
   LiveEvent,
+  Member,
+  ReviewerMe,
   ReviewerPublic,
   SessionSummary,
   ReportRenderError,
   UpdateFeedback,
+  UpdateGroup,
   UpdateSession,
 } from "@plan-presenter/protocol";
 
 export interface Transport {
+  /** `cloud` turns on groups and sign-in; absent means a local host. */
+  readonly mode?: "local" | "cloud";
+  /** Present on a cloud instance. */
+  readonly cloud?: CloudApi;
   listSessions(): Promise<SessionSummary[]>;
   getSession(id: string): Promise<SessionSummary>;
   updateSession(id: string, patch: UpdateSession): Promise<SessionSummary>;
@@ -28,15 +43,15 @@ export interface Transport {
   updateFeedback(id: string, feedbackId: string, patch: UpdateFeedback): Promise<Feedback>;
   deleteFeedback(id: string, feedbackId: string): Promise<void>;
   reply(id: string, feedbackId: string, body: string): Promise<Feedback>;
-  /** "Send to agent": batch all pending feedback (a reviewer's token sends only theirs). */
+  /** "Send to agent": batch all pending feedback (a reviewer sends only theirs). */
   send(id: string): Promise<{ batch: number; items: Feedback[] }>;
   /** "Mark as read": clear this viewer's "updated since you sent" highlights. */
   markSeen(id: string): Promise<SessionSummary>;
   /**
-   * The invited reviewer this transport speaks for, or null on the owner path
-   * (no invite token). See `pp invite`.
+   * The reviewer this transport speaks for: an invite-link reviewer (local)
+   * or the signed-in person (cloud); null on the local owner path.
    */
-  me(id: string): Promise<ReviewerPublic | null>;
+  me(id: string): Promise<ReviewerMe | null>;
   renameReviewer(id: string, reviewerId: string, name: string): Promise<ReviewerPublic>;
   /** Reviewer says they are done, even with nothing to send; wakes `pp wait`. */
   submitReview(id: string, reviewerId: string): Promise<ReviewerPublic>;
@@ -45,10 +60,30 @@ export interface Transport {
   reportError(id: string, input: ReportRenderError): Promise<void>;
   /** URL the browser can load session-relative files from (assets, data). */
   fileUrl(id: string, relPath: string): string;
-  /** Subscribe to live events. Returns an unsubscribe function. */
-  subscribe(listener: (event: LiveEvent) => void): () => void;
+  /**
+   * Subscribe to live events, for one session or (local host) all of them.
+   * Returns an unsubscribe function.
+   */
+  subscribe(listener: (event: LiveEvent) => void, sessionId?: string): () => void;
   /** Connection status for the status pill. */
   onStatus(listener: (connected: boolean) => void): () => void;
+}
+
+/** Groups, people and agent tokens on a cloud instance. */
+export interface CloudApi {
+  whoami(): Promise<CloudMe>;
+  setMyName(name: string): Promise<void>;
+  listGroups(): Promise<Group[]>;
+  createGroup(input: CreateGroup): Promise<void>;
+  updateGroup(id: string, patch: UpdateGroup): Promise<void>;
+  deleteGroup(id: string): Promise<void>;
+  listMembers(groupId: string): Promise<Member[]>;
+  putMember(groupId: string, email: string, role: GroupRole): Promise<void>;
+  removeMember(groupId: string, email: string): Promise<void>;
+  listTokens(groupId: string): Promise<AgentToken[]>;
+  createToken(groupId: string, name: string): Promise<CreatedAgentToken>;
+  revokeToken(groupId: string, tokenId: string): Promise<void>;
+  listSessions(groupId?: string): Promise<SessionSummary[]>;
 }
 
 /** Health poll cadence while connected, and how long a poll may take. */
@@ -65,6 +100,10 @@ export class TransportError extends Error {
   }
 }
 
+/** Shown when Cloudflare Access wants the person to sign in again. */
+export const SIGNED_OUT =
+  "Your sign-in has expired. Reload the page to sign in again; nothing you typed here is lost until you do.";
+
 export interface HttpTransportOptions {
   /** e.g. "" (same origin) or "http://192.168.1.10:27411". */
   baseUrl?: string;
@@ -76,14 +115,20 @@ export interface HttpTransportOptions {
   reviewerToken?: string;
 }
 
+interface Socket {
+  ws: WebSocket | null;
+  retry: number;
+  listeners: Set<(e: LiveEvent) => void>;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
 export class HttpTransport implements Transport {
-  private base: string;
+  readonly mode: "local" | "cloud" = "local";
+  protected base: string;
   private reviewerToken: string | undefined;
-  private listeners = new Set<(e: LiveEvent) => void>();
+  private sockets = new Map<string, Socket>();
   private statusListeners = new Set<(c: boolean) => void>();
-  private ws: WebSocket | null = null;
   private connected = false;
-  private retry = 500;
   private closed = false;
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private onVisible = () => {
@@ -95,11 +140,13 @@ export class HttpTransport implements Transport {
     this.reviewerToken = opts.reviewerToken || undefined;
   }
 
-  private async req<T>(path: string, init?: RequestInit): Promise<T> {
+  protected async req<T>(path: string, init?: RequestInit): Promise<T> {
     let res: Response;
     try {
       res = await fetch(`${this.base}${path}`, {
         ...init,
+        // A sign-in redirect must not be followed into a cross-origin login page.
+        redirect: "manual",
         headers: {
           "content-type": "application/json",
           ...(this.reviewerToken && { "x-pp-reviewer": this.reviewerToken }),
@@ -112,6 +159,8 @@ export class HttpTransport implements Transport {
       this.setConnected(false);
       throw new TransportError(`the host cannot be reached (${(err as Error).message})`, 0);
     }
+    if (res.type === "opaqueredirect" || res.status === 401)
+      throw new TransportError(SIGNED_OUT, 401);
     if (!res.ok) {
       let msg = `${res.status} ${res.statusText}`;
       try {
@@ -173,9 +222,9 @@ export class HttpTransport implements Transport {
   markSeen(id: string) {
     return this.req<SessionSummary>(`/api/sessions/${enc(id)}/seen`, { method: "POST" });
   }
-  async me(id: string) {
+  async me(id: string): Promise<ReviewerMe | null> {
     if (!this.reviewerToken) return null;
-    return this.req<ReviewerPublic>(`/api/sessions/${enc(id)}/reviewers/me`);
+    return this.req<ReviewerMe>(`/api/sessions/${enc(id)}/reviewers/me`);
   }
   renameReviewer(id: string, reviewerId: string, name: string) {
     return this.req<ReviewerPublic>(`/api/sessions/${enc(id)}/reviewers/${enc(reviewerId)}`, {
@@ -206,11 +255,33 @@ export class HttpTransport implements Transport {
     return `${this.base}/api/sessions/${enc(id)}/files/${clean.split("/").map(enc).join("/")}`;
   }
 
-  subscribe(listener: (e: LiveEvent) => void) {
-    this.listeners.add(listener);
-    this.ensureSocket();
+  /**
+   * The socket path for a subscription, or null for none. The local host has
+   * one socket carrying every session's events.
+   */
+  protected socketPath(_sessionId: string | undefined): string | null {
+    return "/ws";
+  }
+
+  subscribe(listener: (e: LiveEvent) => void, sessionId?: string) {
+    const path = this.socketPath(sessionId);
+    if (path === null) return () => {};
+    let s = this.sockets.get(path);
+    if (!s) {
+      s = { ws: null, retry: 500, listeners: new Set(), timer: null };
+      this.sockets.set(path, s);
+    }
+    s.listeners.add(listener);
+    this.ensureSocket(path);
     return () => {
-      this.listeners.delete(listener);
+      const cur = this.sockets.get(path);
+      if (!cur) return;
+      cur.listeners.delete(listener);
+      if (cur.listeners.size === 0) {
+        this.sockets.delete(path);
+        if (cur.timer) clearTimeout(cur.timer);
+        cur.ws?.close();
+      }
     };
   }
 
@@ -224,7 +295,7 @@ export class HttpTransport implements Transport {
 
   close() {
     this.closed = true;
-    this.ws?.close();
+    for (const s of this.sockets.values()) s.ws?.close();
   }
 
   private setConnected(c: boolean) {
@@ -236,10 +307,10 @@ export class HttpTransport implements Transport {
   /**
    * A crashed host closes the socket at once, but a hung one does not. Poll
    * /api/health while connected so "dead backend" shows within a few seconds;
-   * a failed check drops the socket, which triggers the reconnect loop.
+   * a failed check drops the sockets, which triggers the reconnect loop.
    */
   private startHeartbeat() {
-    this.stopHeartbeat();
+    if (this.heartbeat) return;
     this.heartbeat = setInterval(() => void this.checkHealth(), HEARTBEAT_MS);
     document.addEventListener("visibilitychange", this.onVisible);
   }
@@ -255,46 +326,131 @@ export class HttpTransport implements Transport {
       const res = await fetch(`${this.base}/api/health`, {
         signal: AbortSignal.timeout(HEARTBEAT_TIMEOUT_MS),
         cache: "no-store",
+        redirect: "manual",
       });
       if (!res.ok) throw new Error(String(res.status));
       return true;
     } catch {
       this.setConnected(false);
-      this.ws?.close();
+      for (const s of this.sockets.values()) s.ws?.close();
       return false;
     }
   }
 
-  private ensureSocket() {
-    if (this.ws || this.closed) return;
+  private ensureSocket(path: string) {
+    const s = this.sockets.get(path);
+    if (!s || s.ws || this.closed) return;
     const wsBase = this.base
       ? this.base.replace(/^http/, "ws")
       : `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}`;
-    const ws = new WebSocket(`${wsBase}/ws`);
-    this.ws = ws;
+    const ws = new WebSocket(`${wsBase}${path}`);
+    s.ws = ws;
     ws.onopen = () => {
-      this.retry = 500;
+      s.retry = 500;
       this.setConnected(true);
       this.startHeartbeat();
     };
     ws.onmessage = (ev) => {
       try {
         const event = JSON.parse(String(ev.data)) as LiveEvent;
-        for (const l of this.listeners) l(event);
+        for (const l of s.listeners) l(event);
       } catch {
         /* ignore malformed */
       }
     };
     ws.onclose = () => {
-      this.ws = null;
-      this.stopHeartbeat();
-      this.setConnected(false);
-      if (this.closed) return;
-      const delay = this.retry;
-      this.retry = Math.min(this.retry * 2, 4_000);
-      setTimeout(() => this.ensureSocket(), delay);
+      s.ws = null;
+      const anyOpen = [...this.sockets.values()].some((x) => x.ws?.readyState === WebSocket.OPEN);
+      if (!anyOpen) {
+        this.stopHeartbeat();
+        this.setConnected(false);
+      }
+      // Unsubscribed (or closed for good): no reconnect.
+      if (this.closed || this.sockets.get(path) !== s) return;
+      const delay = s.retry;
+      s.retry = Math.min(s.retry * 2, 4_000);
+      s.timer = setTimeout(() => {
+        s.timer = null;
+        this.ensureSocket(path);
+      }, delay);
     };
     ws.onerror = () => ws.close();
+  }
+}
+
+/**
+ * A Cloudflare instance. Same session API; Access signs the browser in (its
+ * cookie rides along on same-origin requests and sockets), so there are no
+ * invite tokens. Live events come per session.
+ */
+export class CloudTransport extends HttpTransport implements CloudApi {
+  override readonly mode = "cloud" as const;
+  readonly cloud: CloudApi = this;
+
+  constructor(opts: Omit<HttpTransportOptions, "reviewerToken"> = {}) {
+    super(opts);
+  }
+
+  protected override socketPath(sessionId: string | undefined): string | null {
+    return sessionId ? `/ws?session=${enc(sessionId)}` : null;
+  }
+
+  override async me(id: string): Promise<ReviewerMe | null> {
+    return this.req<ReviewerMe>(`/api/sessions/${enc(id)}/reviewers/me`);
+  }
+
+  /** Your name is yours, across sessions: it lives on your account. */
+  override async renameReviewer(id: string, _reviewerId: string, name: string) {
+    await this.setMyName(name);
+    const me = await this.me(id);
+    if (!me) throw new TransportError("not signed in", 401);
+    return me;
+  }
+
+  whoami() {
+    return this.req<CloudMe>("/api/me");
+  }
+  async setMyName(name: string) {
+    await this.req("/api/me", { method: "PATCH", body: JSON.stringify({ name }) });
+  }
+  listGroups() {
+    return this.req<Group[]>("/api/groups");
+  }
+  async createGroup(input: CreateGroup) {
+    await this.req("/api/groups", { method: "POST", body: JSON.stringify(input) });
+  }
+  async updateGroup(id: string, patch: UpdateGroup) {
+    await this.req(`/api/groups/${enc(id)}`, { method: "PATCH", body: JSON.stringify(patch) });
+  }
+  async deleteGroup(id: string) {
+    await this.req(`/api/groups/${enc(id)}`, { method: "DELETE" });
+  }
+  listMembers(groupId: string) {
+    return this.req<Member[]>(`/api/groups/${enc(groupId)}/members`);
+  }
+  async putMember(groupId: string, email: string, role: GroupRole) {
+    await this.req(`/api/groups/${enc(groupId)}/members/${enc(email)}`, {
+      method: "PUT",
+      body: JSON.stringify({ role }),
+    });
+  }
+  async removeMember(groupId: string, email: string) {
+    await this.req(`/api/groups/${enc(groupId)}/members/${enc(email)}`, { method: "DELETE" });
+  }
+  listTokens(groupId: string) {
+    return this.req<AgentToken[]>(`/api/groups/${enc(groupId)}/tokens`);
+  }
+  createToken(groupId: string, name: string) {
+    return this.req<CreatedAgentToken>(`/api/groups/${enc(groupId)}/tokens`, {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    });
+  }
+  async revokeToken(groupId: string, tokenId: string) {
+    await this.req(`/api/groups/${enc(groupId)}/tokens/${enc(tokenId)}`, { method: "DELETE" });
+  }
+  override listSessions(groupId?: string) {
+    return this.req<SessionSummary[]>(`/api/sessions${groupId ? `?group=${enc(groupId)}` : ""}`);
   }
 }
 

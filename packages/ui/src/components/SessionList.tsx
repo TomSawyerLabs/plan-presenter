@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { SessionSummary } from "@plan-presenter/protocol";
 import type { Transport } from "../transport.ts";
+import { SessionCard } from "./SessionCard.tsx";
 
 export function SessionList({
   transport,
@@ -46,18 +47,7 @@ export function SessionList({
           </div>
         )}
         {sessions?.map((s) => (
-          <button key={s.id} type="button" className="pp-session-card" onClick={() => onOpen(s.id)}>
-            <div className="pp-row">
-              <strong>{s.title}</strong>
-              <span className={`pp-pill pp-pill-${s.status}`}>{s.status}</span>
-              <span className="pp-spacer" />
-              {s.openFeedback > 0 && <span className="pp-count">{s.openFeedback} open</span>}
-            </div>
-            <div className="pp-muted pp-small">
-              {s.pageSummaries.length} page{s.pageSummaries.length === 1 ? "" : "s"} · updated{" "}
-              {new Date(s.updatedAt).toLocaleString()} · <code>{s.id}</code>
-            </div>
-          </button>
+          <SessionCard key={s.id} session={s} onOpen={onOpen} />
         ))}
       </main>
     </div>

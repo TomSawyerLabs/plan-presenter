@@ -1,7 +1,8 @@
 /**
  * <Folder path="C:/repo/src"> - opens a local folder (or reveals a file) in the
  * OS file manager via the host. Only works when the host runs on the machine
- * that owns the path and the path is inside the session's allowed roots.
+ * that owns the path and the path is inside the session's allowed roots. On a
+ * cloud instance there is no such machine: the path is shown with a copy button.
  */
 
 import { useState, type ReactNode } from "react";
@@ -11,6 +12,34 @@ export interface FolderProps {
   path: string;
   children?: ReactNode;
   [attr: `data-${string}`]: string | undefined;
+}
+
+/** A path on the agent's machine, as text to copy (cloud instances). */
+export function LocalPath({ path, children }: { path: string; children?: ReactNode }) {
+  const [copied, setCopied] = useState<boolean | null>(null);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(path);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+    setTimeout(() => setCopied(null), 2500);
+  };
+  return (
+    <span className="pp-folder" data-pp-interactive="">
+      {children != null && <span>{children} </span>}
+      <code className="pp-folder-path">{path}</code>{" "}
+      <button type="button" className="pp-link-button" onClick={copy}>
+        Copy path
+      </button>
+      {copied !== null && (
+        <span className={copied ? "pp-status-ok" : "pp-status-err"}>
+          {copied ? "Copied" : "Could not copy"}
+        </span>
+      )}
+    </span>
+  );
 }
 
 export function Folder(props: FolderProps) {
@@ -31,6 +60,13 @@ export function Folder(props: FolderProps) {
     }
     setTimeout(() => setStatus(null), 4000);
   };
+
+  if (session?.transport.mode === "cloud")
+    return (
+      <span {...dataAttrs}>
+        <LocalPath path={path}>{children}</LocalPath>
+      </span>
+    );
 
   return (
     <span className="pp-folder" data-pp-interactive="" {...dataAttrs}>

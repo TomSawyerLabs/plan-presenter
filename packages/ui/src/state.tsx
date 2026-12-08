@@ -20,7 +20,7 @@ import type {
   Feedback,
   LiveEvent,
   ReportRenderError,
-  ReviewerPublic,
+  ReviewerMe,
   SessionSummary,
   UpdateFeedback,
 } from "@plan-presenter/protocol";
@@ -47,11 +47,14 @@ export interface SessionState {
   /** Clear the "updated since you sent" highlights: the human has read them. */
   markSeen: () => Promise<void>;
   /**
-   * The invited reviewer this browser speaks for (from a `pp invite` link),
-   * or null for the owner. Reviewers see everyone's feedback but can only
-   * change their own; a reviewer without a name is asked for one.
+   * The reviewer this browser speaks for: an invite-link reviewer (local
+   * host) or the signed-in person (cloud); null for the local owner. Reviewers
+   * see everyone's feedback but change only their own unless they moderate;
+   * a reviewer without a name is asked for one.
    */
-  reviewer: ReviewerPublic | null;
+  reviewer: ReviewerMe | null;
+  /** May edit, resolve, or delete anyone's items (the local owner, cloud contributors). */
+  canModerate: boolean;
   setReviewerName: (name: string) => Promise<void>;
   /** Reviewer marks themselves done; works even with nothing pending. */
   submitReview: () => Promise<void>;
@@ -101,7 +104,7 @@ export function SessionProvider({
   const [session, setSession] = useState<SessionSummary | null>(null);
   const [pages, setPages] = useState<Map<string, CompiledPage>>(new Map());
   const [feedback, setFeedback] = useState<Feedback[]>([]);
-  const [reviewer, setReviewer] = useState<ReviewerPublic | null>(null);
+  const [reviewer, setReviewer] = useState<ReviewerMe | null>(null);
   const [uncontrolledPage, setUncontrolledPage] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -263,7 +266,7 @@ export function SessionProvider({
           setSession((prev) => (prev ? { ...prev, agentWaiting: e.waiting } : prev));
           break;
       }
-    });
+    }, sessionId);
     return () => {
       off();
       offStatus();
@@ -330,14 +333,17 @@ export function SessionProvider({
         setSession(await transport.markSeen(sessionId));
       }),
       reviewer,
+      canModerate: reviewer === null || reviewer.moderator,
       setReviewerName: guarded("Your name", async (name) => {
         if (!reviewer) return;
-        setReviewer(await transport.renameReviewer(sessionId, reviewer.id, name));
+        const r = await transport.renameReviewer(sessionId, reviewer.id, name);
+        setReviewer((prev) => (prev ? { ...prev, ...r } : prev));
         await loadFeedback(); // items carry the name too
       }),
       submitReview: guarded("Marking you as done", async () => {
         if (!reviewer) return;
-        setReviewer(await transport.submitReview(sessionId, reviewer.id));
+        const r = await transport.submitReview(sessionId, reviewer.id);
+        setReviewer((prev) => (prev ? { ...prev, ...r } : prev));
         await loadSession(); // being done also clears their highlights
       }),
       openPath: async (path) => {
