@@ -69,6 +69,33 @@ The human sees whether you are listening. After they press Send, the UI says
 send up), and otherwise "Saved. Your agent will see them next time it checks."
 So when you are ready for feedback, be in `pp wait`.
 
+## On a cloud instance (shared with a team)
+
+A cloud instance is a shared site (behind Cloudflare Access sign-in) where
+sessions belong to groups. Teammates sign in, read, and leave feedback; there
+is no local host and no invite links. Use one when the human asks for the
+session to be shared with their team, or `$PP remote` lists one for the
+project.
+
+- **Setup, once per machine, by the human**: a contributor makes an agent
+  token on the group's page (Members and agent tokens), then runs the command
+  shown there, `pp remote add <name> <url> --client-id <id>`, which asks for
+  the secret and checks it. `$PP remote` lists remotes, `$PP remote test
+<name>` checks one. Never ask the human to paste the secret into chat.
+- **Create** with `$PP new --remote <name> "Title"` (`--group G` only if the
+  token's group is not the one you want; a token works only in its own group).
+  It prints a **local folder**: write `pages/NN-name.mdx` and `assets/` there
+  exactly as in step 3. Skip `$PP serve`.
+- **The rest of the loop is unchanged.** Every session command finds the
+  session's remote by itself. `review`, `wait`, and `errors` upload the
+  folder's changes first; `$PP push <id>` does it on demand. Feedback paths
+  point into the local folder.
+- **People**: `pp invite` does not apply. Send the human the session URL;
+  whoever should review it must be a member of the group (a contributor adds
+  them on the group page). `$PP reviewers <id>` shows who has opened it.
+- Folder links render as copyable paths there, since reviewers are on other
+  machines.
+
 ## Answer in the document
 
 The human reads the pages, not a comment thread. Each "Send to agent" records
@@ -192,4 +219,9 @@ pp update [--check]                      update now instead of waiting for the b
 pp auto-update [on|off|status]           background self-update (release installs)
 pp invite <session> [name ...] [--count N]   mint private review links, one per person
 pp reviewers <session> [--json]          list invited reviewers: name, done?, link
+
+pp remote [ls] | add <name> <url> --client-id <id> | rm <name> | test <name>
+pp new --remote <name> "<title>" [--group G] [--dir DIR]   session on a cloud instance
+pp push <session>                        upload the local folder's changes to its remote
+pp sessions --remote <name> [--group G]  a remote's sessions
 ```

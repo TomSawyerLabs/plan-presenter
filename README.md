@@ -28,6 +28,46 @@ plain URL remains the owner's, with full rights. This is attribution, not
 authentication: the host still has no auth, so share links on trusted
 networks only.
 
+## Cloud instance (shared with a team)
+
+`packages/cloud` runs the same sessions as a Cloudflare Worker behind
+Cloudflare Access sign-in, for a team. Sessions belong to **groups**:
+
+- **Admins** (the `ADMIN_EMAILS` secret) create groups and manage anyone.
+- **Contributors** (per group) create sessions, edit pages, resolve anyone's
+  feedback, add reviewers, and mint agent tokens.
+- **Reviewers** (per group) read and leave feedback; they edit only their own.
+- People outside a group cannot see it. Access decides who may sign in at
+  all; group roles live in D1, so membership changes need no Access edits.
+
+Storage: D1 for users, groups, memberships, the session list, and agent
+tokens; one SQLite Durable Object per session (pages, feedback, live sockets,
+`pp wait`); R2 for assets.
+
+Agents use an Access service token per machine, scoped to one group: a
+contributor creates it on the group page, and the agent's human runs the
+command shown there:
+
+```sh
+pp remote add work https://plans.example.com --client-id <id>   # asks for the secret
+pp new --remote work "Storage plan"    # prints a local folder: write pages there
+pp review <session> --open             # uploads the folder's changes, then as usual
+```
+
+Every other command (`wait`, `feedback`, `resolve`, …) works unchanged and
+finds the session's remote itself. Folder links show as copyable paths.
+
+The UI detects the mode from `/api/health`. Develop and test with:
+
+```sh
+cd packages/cloud
+bun run typecheck   # wrangler types --check + tsc
+bun run test        # Vitest in workerd (@cloudflare/vitest-plugin)
+```
+
+`wrangler.jsonc` deliberately holds no instance values (D1 id, Access team and
+audience, account id); each deployment supplies its own.
+
 ## Layout
 
 | Path                | What                                                                                                                                                                                                                                           |
@@ -35,6 +75,7 @@ networks only.
 | `packages/protocol` | Zod schemas and types shared by everything: session manifest, compiled pages, block anchors, feedback, live events; the agent-facing Markdown formatter.                                                                                       |
 | `packages/host`     | Bun host: compiles MDX with per-block anchors (stable ids + source lines), watches session dirs, stores feedback as JSON in the session dir, serves the UI, REST + WebSocket, safe "open folder". Framework-agnostic core plus a Hono adapter. |
 | `packages/ui`       | React UI (Vite). Click-anywhere feedback, selection quoting, gutter markers, feedback sidebar, live reload. Exported as an embeddable `<PlanPresenter>` with a pluggable `Transport`.                                                          |
+| `packages/cloud`    | Cloudflare Worker for a shared team instance: Access sign-in, groups and roles in D1, one Durable Object per session, assets in R2. Serves the same UI.                                                                                        |
 | `apps/desktop`      | Thin Electrobun shell: runs the host in-process and opens a native window.                                                                                                                                                                     |
 | `skill/`            | Installable agent skill: `SKILL.md`, the dependency-free `pp` CLI, an authoring reference.                                                                                                                                                     |
 | `examples/demo`     | A sample session (register it to try the UI).                                                                                                                                                                                                  |
@@ -249,7 +290,10 @@ Next update" until the human presses "Mark as read". The sidebar is the
 human's outbox: it shows open items by default, with resolved history a click
 away.
 
-## Security posture (deliberately minimal for now)
+## Security posture
+
+The cloud instance authenticates everyone (see above). The local host is
+deliberately minimal:
 
 - No authentication. Bind to `127.0.0.1` by default; `--lan` binds `0.0.0.0`
   for viewing from other devices on a trusted network. Tokens can come later
@@ -280,4 +324,5 @@ See `plans/plan-presenter.md` for the t3code-specific notes.
 Core loop works end to end (host, UI, CLI, skill). CI builds the desktop app on
 five platforms and cross-compiles host binaries; releases are tag-driven. The
 desktop shell is on Electrobun 1.18 (2.0 moved to the "Hutch" toolchain;
-migrating is a follow-up). No auth yet.
+migrating is a follow-up). The cloud instance is built and tested; not yet
+deployed.

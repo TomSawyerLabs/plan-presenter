@@ -21,17 +21,36 @@ import {
 } from "./_autoupdate.ts";
 import { healthy, hostLogPath, installHost, serve, stop } from "./_host.ts";
 import {
-  api,
+  api as apiAt,
   ApiError,
   DEFAULT_PORT,
   hostUrl,
   lanUrl,
   loadConfig,
+  localTarget,
   parseArgv,
   parseDuration,
   samePath,
   str,
+  type Target,
 } from "./_lib.ts";
+import {
+  credentialsPath,
+  defaultMirror,
+  describePush,
+  dropRemoteSession,
+  listRemotes,
+  pushMirror,
+  readSecret,
+  REMOTE_NAME,
+  remoteSession,
+  remoteTarget,
+  remoteUrl,
+  removeRemote,
+  saveRemote,
+  setRemoteSession,
+  targetFor,
+} from "./_remote.ts";
 import {
   binaryVersion,
   currentHostBinary,
@@ -67,7 +86,17 @@ const USAGE = `pp - agent CLI for plan-presenter
   pp reviewers <session> [--json]          list invited reviewers: name, done?, link
   pp version                               skill, host binary and running host versions
   pp update [--check] [--tag vX.Y.Z]       update now (release installs also update themselves)
-  pp auto-update [on|off|status|now]       background self-update for release installs`;
+  pp auto-update [on|off|status|now]       background self-update for release installs
+
+cloud instances (sessions shared with a team; people sign in, no invite links):
+  pp remote add <name> <url> --client-id <id>   save an agent token (asks for its secret)
+  pp remote [ls] | rm <name> | test <name>      list, forget, or check remotes
+  pp new --remote <name> "<title>" [--group G] [--dir DIR]   create a session there; write
+                                           its pages in the local folder it prints
+  pp push <session>                        upload changed pages/assets (review, wait and
+                                           errors push first, so this is rarely needed)
+  pp sessions --remote <name> [--group G]  list a remote's sessions
+  Other session commands find the session's remote themselves.`;
 
 interface ReviewerRecord {
   id: string;
@@ -80,6 +109,8 @@ interface ReviewerRecord {
 
 interface SessionSummary {
   id: string;
+  /** Cloud instances only. */
+  group?: string;
   title: string;
   status: string;
   dir: string;
@@ -104,6 +135,44 @@ function die(msg: string, code = 1): never {
   process.stderr.write(`pp: ${msg}\n`);
   process.exit(code);
 }
+/** Where this command's API calls go; a session on a remote switches it (useSession). */
+let target: Target = localTarget();
+/** The local folder of a remote session, which `pp push` uploads from. */
+let mirror: string | null = null;
+
+function api<T>(path: string, init?: RequestInit & { timeoutMs?: number }): Promise<T> {
+  return apiAt<T>(path, init, target);
+}
+
+/**
+ * Point the API at the session: its remote (from `pp new --remote`, or
+ * `--remote`), else the local host, started if need be.
+ */
+async function useSession(id: string): Promise<void> {
+  const known = remoteSession(id);
+  const name = str(flags.remote) ?? known?.remote;
+  if (!name) return ensureHost();
+  target = remoteTarget(name);
+  const dir = str(flags.dir);
+  mirror = dir ? resolve(dir) : known?.remote === name ? known.dir : null;
+}
+
+/** Upload the remote session's local changes; a no-op for local sessions. */
+async function push(id: string): Promise<boolean> {
+  if (!target.remote || !mirror) return false;
+  const r = await pushMirror(target, id, mirror);
+  for (const line of describePush(r)) note(line);
+  return Object.keys(r.compileErrors).length > 0;
+}
+
+/** Feedback as Markdown; file paths in it point into the local mirror for a remote session. */
+function feedbackMd(id: string, query: string): Promise<string> {
+  const q = new URLSearchParams(query);
+  q.set("format", "md");
+  if (mirror) q.set("dir", mirror);
+  return api<string>(`/api/sessions/${encodeURIComponent(id)}/feedback?${q}`);
+}
+
 function need(i: number, what: string): string {
   const v = args[i];
   if (!v) die(`missing ${what}\n\n${USAGE}`);
@@ -155,7 +224,7 @@ async function markDelivered(id: string, through: number): Promise<void> {
 }
 
 function sessionUrl(id: string, pageId?: string): string {
-  return `${hostUrl()}/#/s/${encodeURIComponent(id)}${pageId ? `/${encodeURIComponent(pageId)}` : ""}`;
+  return `${target.remote ? target.base : hostUrl()}/#/s/${encodeURIComponent(id)}${pageId ? `/${encodeURIComponent(pageId)}` : ""}`;
 }
 
 /** An invite link: the token rides in the query so the UI can attach it to every request. */
@@ -194,11 +263,18 @@ function summarise(s: SessionSummary): string {
           `${waiting} feedback batch${waiting === 1 ? "" : "es"} sent while no agent was waiting: run pp wait ${s.id}`,
         ]
       : []),
-    `dir: ${s.dir}`,
+    ...(target.remote
+      ? [
+          `remote: ${target.remote}${s.group ? `  group: ${s.group}` : ""}`,
+          `dir: ${mirror ?? "(no local folder on this machine; pass --dir to push from one)"}`,
+        ]
+      : [`dir: ${s.dir}`]),
     `url: ${sessionUrl(s.id)}`,
-    s.allowedRoots.length
-      ? `allowed roots: ${s.allowedRoots.join(", ")}`
-      : "allowed roots: (none: Folder links disabled)",
+    target.remote
+      ? "folder links: shown as copyable paths (a browser cannot open them on a reviewer's machine)"
+      : s.allowedRoots.length
+        ? `allowed roots: ${s.allowedRoots.join(", ")}`
+        : "allowed roots: (none: Folder links disabled)",
     pages ? `pages:\n${pages}` : "pages: (none yet: write pages/*.mdx)",
   ].join("\n");
 }
@@ -211,6 +287,41 @@ async function openInBrowser(url: string): Promise<void> {
         ? ["open", url]
         : ["xdg-open", url];
   Bun.spawn(argv, { stdout: "ignore", stderr: "ignore" }).unref();
+}
+
+interface Health {
+  version: string;
+  mode?: string;
+}
+
+type CloudMe =
+  | { kind: "agent"; name: string; groupId: string }
+  | { kind: "user"; email: string; name: string | null };
+
+function describeMe(me: CloudMe): string {
+  return me.kind === "agent"
+    ? `agent token "${me.name}" for group ${me.groupId}`
+    : `signed in as ${me.name ?? me.email}`;
+}
+
+/** Health and identity of a remote: the check `pp remote test` runs. */
+async function describeRemote(name: string): Promise<string> {
+  target = remoteTarget(name);
+  const h = await api<Health>("/api/health");
+  if (h.mode !== "cloud")
+    die(`${target.base} is not a plan-presenter cloud instance (mode ${h.mode ?? "local"})`);
+  const me = await api<CloudMe>("/api/me");
+  return `remote "${name}" OK: ${target.base} (version ${h.version}), ${describeMe(me)}`;
+}
+
+/** Why `pp invite` does not apply on a remote, and where people are added instead. */
+async function noInvites(id: string): Promise<string> {
+  const s = await api<SessionSummary>(`/api/sessions/${encodeURIComponent(id)}`);
+  const where = s.group ? `${target.base}/#/g/${encodeURIComponent(s.group)}/manage` : target.base;
+  return (
+    `${id} is on remote "${target.remote}": people sign in instead of using invite links. ` +
+    `A contributor of the group adds them as reviewers at ${where}; then share ${sessionUrl(id)}`
+  );
 }
 
 /** Commands that must not trigger (or be interrupted by) background update checks. */
@@ -377,8 +488,12 @@ async function main(): Promise<void> {
 
     case "status": {
       if (args[1]) {
+        await useSession(args[1]);
+        await push(args[1]);
         const s = await api<SessionSummary>(`/api/sessions/${encodeURIComponent(args[1])}`);
         out(summarise(s));
+      } else if (str(flags.remote)) {
+        out(await describeRemote(str(flags.remote)!));
       } else {
         const h = await healthy();
         out(
@@ -392,21 +507,48 @@ async function main(): Promise<void> {
     }
 
     case "sessions": {
-      await ensureHost();
-      const list = await api<SessionSummary[]>("/api/sessions");
+      const remote = str(flags.remote);
+      if (remote) target = remoteTarget(remote);
+      else await ensureHost();
+      const q = remote && str(flags.group) ? `?group=${encodeURIComponent(str(flags.group)!)}` : "";
+      const list = await api<SessionSummary[]>(`/api/sessions${q}`);
       if (flags.json) return out(JSON.stringify(list, null, 2));
       if (!list.length) return out("(no sessions)");
       for (const s of list) {
         out(
-          `${s.id}  ${s.status.padEnd(15)}  open=${String(s.openFeedback).padEnd(3)}  ${s.title}`,
+          `${s.id}  ${s.status.padEnd(15)}  open=${String(s.openFeedback).padEnd(3)}  ` +
+            `${s.group ? `[${s.group}]  ` : ""}${s.title}`,
         );
       }
       return;
     }
 
     case "new": {
-      await ensureHost();
       const title = need(1, "title");
+      const remote = str(flags.remote);
+      if (remote) {
+        target = remoteTarget(remote);
+        const s = await api<SessionSummary>("/api/sessions", {
+          method: "POST",
+          body: JSON.stringify({
+            title,
+            id: str(flags.id),
+            group: str(flags.group),
+            meta: { cwd: process.cwd() },
+          }),
+        });
+        mirror = resolve(str(flags.dir) ?? defaultMirror(remote, s.id));
+        mkdirSync(join(mirror, "pages"), { recursive: true });
+        mkdirSync(join(mirror, "assets"), { recursive: true });
+        setRemoteSession(s.id, { remote, dir: mirror });
+        out(summarise(s));
+        out(
+          `\nNext: write ${join(mirror, "pages", "01-overview.mdx")} then run: pp review ${s.id} --open` +
+            "\n(review, wait and errors upload the folder's changes first)",
+        );
+        return;
+      }
+      await ensureHost();
       const roots = ([] as string[])
         .concat(flags.root ? [String(flags.root)] : [])
         .map((r) => resolve(r));
@@ -457,11 +599,18 @@ async function main(): Promise<void> {
     }
 
     case "page": {
-      await ensureHost();
       const id = need(1, "session");
       const pageId = need(2, "pageId");
+      await useSession(id);
       const file = str(flags.file);
       const source = file ? readFileSync(file, "utf8") : await Bun.stdin.text();
+      if (mirror) {
+        // Keep the mirror the source of truth: write the page there and push it.
+        writeFileSync(join(mirror, "pages", `${pageId}.mdx`), source);
+        if (await push(id)) process.exit(4);
+        out(`wrote page ${pageId}: ${sessionUrl(id, pageId)}`);
+        return;
+      }
       const page = await api<{ error: string | null }>(
         `/api/sessions/${encodeURIComponent(id)}/pages/${encodeURIComponent(pageId)}`,
         { method: "PUT", body: JSON.stringify({ source }) },
@@ -475,8 +624,8 @@ async function main(): Promise<void> {
     }
 
     case "open": {
-      await ensureHost();
       const id = need(1, "session");
+      await useSession(id);
       const url = sessionUrl(id, str(flags.page));
       await openInBrowser(url);
       out(url);
@@ -484,18 +633,15 @@ async function main(): Promise<void> {
     }
 
     case "review": {
-      await ensureHost();
       const id = need(1, "session");
+      await useSession(id);
+      await push(id);
       await api(`/api/sessions/${encodeURIComponent(id)}`); // compiles pages; see "errors"
       const errors = await api<unknown[]>(
         `/api/sessions/${encodeURIComponent(id)}/feedback?kind=error&status=open`,
       );
       if (errors.length && !flags.force) {
-        out(
-          await api<string>(
-            `/api/sessions/${encodeURIComponent(id)}/feedback?kind=error&status=open&format=md`,
-          ),
-        );
+        out(await feedbackMd(id, "kind=error&status=open"));
         die(
           `${errors.length} render error(s) are open; fix them before asking for review (or pass --force)`,
           4,
@@ -507,29 +653,26 @@ async function main(): Promise<void> {
       });
       if (flags.open) await openInBrowser(sessionUrl(id));
       out(`session ${id} is awaiting review: ${sessionUrl(id)}`);
-      const lan = await lanUrl(Number(loadConfig().port ?? DEFAULT_PORT));
+      const lan = target.remote ? null : await lanUrl(Number(loadConfig().port ?? DEFAULT_PORT));
       if (lan && loadConfig().bind === "0.0.0.0") out(`LAN: ${lan}/#/s/${encodeURIComponent(id)}`);
       if (!s.pageSummaries.length) out("warning: session has no pages yet");
       return;
     }
 
     case "wait": {
-      await ensureHost();
       const id = need(1, "session");
+      await useSession(id);
       const total = parseDuration(str(flags.timeout), 9 * 60_000);
       const any = !!flags.any;
       const deadline = Date.now() + total;
+      await push(id);
       const before = await api<SessionSummary>(`/api/sessions/${encodeURIComponent(id)}`);
       // Render errors already waiting? Return them right away.
       const openErrors = await api<unknown[]>(
         `/api/sessions/${encodeURIComponent(id)}/feedback?kind=error&status=open`,
       );
       if (openErrors.length) {
-        out(
-          await api<string>(
-            `/api/sessions/${encodeURIComponent(id)}/feedback?kind=error&status=open&format=md`,
-          ),
-        );
+        out(await feedbackMd(id, "kind=error&status=open"));
         return;
       }
       process.stderr.write(
@@ -551,14 +694,19 @@ async function main(): Promise<void> {
           );
           failures = 0;
         } catch (err) {
-          // The host went away (crash, or an update restarting it): reconnect and keep waiting.
+          // The host went away (crash, or an update restarting it), or the
+          // network dropped: reconnect and keep waiting.
           if (!(err instanceof ApiError) || err.status !== 0 || ++failures > 5) throw err;
-          note(`lost the host; reconnecting (${failures}/5)`);
+          note(
+            `lost ${target.remote ? `remote "${target.remote}"` : "the host"}; reconnecting (${failures}/5)`,
+          );
           await Bun.sleep(1000 * failures);
-          try {
-            await ensureHost();
-          } catch {
-            /* retried on the next pass */
+          if (!target.remote) {
+            try {
+              await ensureHost();
+            } catch {
+              /* retried on the next pass */
+            }
           }
           continue;
         }
@@ -575,11 +723,11 @@ async function main(): Promise<void> {
             );
           const q =
             r.event.type === "render.error"
-              ? "?kind=error&status=open&format=md"
+              ? "kind=error&status=open"
               : r.event.type === "feedback.batch" && r.event.batch
-                ? `?batch=${r.event.batch}&format=md`
-                : "?format=md";
-          out(await api<string>(`/api/sessions/${encodeURIComponent(id)}/feedback${q}`));
+                ? `batch=${r.event.batch}`
+                : "";
+          out(await feedbackMd(id, q));
           if (r.event.type === "feedback.batch" && r.event.batch)
             await markDelivered(id, r.event.batch);
           return;
@@ -592,32 +740,32 @@ async function main(): Promise<void> {
     }
 
     case "errors": {
-      await ensureHost();
       const id = need(1, "session");
+      await useSession(id);
+      await push(id);
       // Fetching the summary compiles every page, so errors are current even if
       // the file watcher missed a write.
       await api(`/api/sessions/${encodeURIComponent(id)}`);
-      const q = flags.all ? "kind=error" : "kind=error&status=open";
-      out(await api<string>(`/api/sessions/${encodeURIComponent(id)}/feedback?${q}&format=md`));
+      out(await feedbackMd(id, flags.all ? "kind=error" : "kind=error&status=open"));
       return;
     }
 
     case "feedback": {
-      await ensureHost();
       const id = need(1, "session");
+      await useSession(id);
       const q = new URLSearchParams();
       if (flags.open) q.set("status", "open");
       if (str(flags.batch)) q.set("batch", String(flags.batch));
       if (str(flags.since)) q.set("since", String(flags.since));
-      if (!flags.json) q.set("format", "md");
+      if (!flags.json) return out(await feedbackMd(id, q.toString()));
       const res = await api<unknown>(`/api/sessions/${encodeURIComponent(id)}/feedback?${q}`);
-      out(typeof res === "string" ? res : JSON.stringify(res, null, 2));
+      out(JSON.stringify(res, null, 2));
       return;
     }
 
     case "reply": {
-      await ensureHost();
       const id = need(1, "session");
+      await useSession(id);
       const fid = need(2, "feedback id");
       const body = need(3, "text");
       await api(
@@ -631,8 +779,8 @@ async function main(): Promise<void> {
 
     case "resolve":
     case "ack": {
-      await ensureHost();
       const id = need(1, "session");
+      await useSession(id);
       const ids = args.slice(2);
       if (!ids.length) die("missing feedback id(s)");
       const status = cmd === "resolve" ? "resolved" : "acknowledged";
@@ -647,8 +795,8 @@ async function main(): Promise<void> {
     }
 
     case "close": {
-      await ensureHost();
       const id = need(1, "session");
+      await useSession(id);
       await api(`/api/sessions/${encodeURIComponent(id)}`, {
         method: "PATCH",
         body: JSON.stringify({ status: "closed" }),
@@ -658,16 +806,21 @@ async function main(): Promise<void> {
     }
 
     case "rm": {
-      await ensureHost();
       const id = need(1, "session");
+      await useSession(id);
       await api(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
       out(`removed ${id}`);
+      if (target.remote) {
+        dropRemoteSession(id);
+        if (mirror) out(`its local folder is kept: ${mirror}`);
+      }
       return;
     }
 
     case "invite": {
-      await ensureHost();
       const id = need(1, "session");
+      await useSession(id);
+      if (target.remote) return die(await noInvites(id));
       const names = args.slice(2);
       const count = names.length || Math.max(1, Number(str(flags.count) ?? 1));
       const lan = await shareBase();
@@ -687,14 +840,77 @@ async function main(): Promise<void> {
     }
 
     case "reviewers": {
-      await ensureHost();
       const id = need(1, "session");
+      await useSession(id);
       const list = await api<ReviewerRecord[]>(`/api/sessions/${encodeURIComponent(id)}/reviewers`);
       if (flags.json) return out(JSON.stringify(list, null, 2));
+      if (target.remote) {
+        // Signed-in people who have opened the session; no links to hand out.
+        if (!list.length) return out("(nobody has opened it yet)");
+        for (const r of list) {
+          const seen = r.submittedAt
+            ? `done ${r.submittedAt}`
+            : `last seen ${r.lastSeenAt ?? r.createdAt}`;
+          out(`${r.id}  ${r.name ?? "(no name)"}  [${seen}]`);
+        }
+        return;
+      }
       if (!list.length) return out("(no reviewers invited; see: pp invite)");
       const lan = await shareBase();
       for (const r of list) out(describeReviewer(id, r, lan));
       return;
+    }
+
+    case "push": {
+      const id = need(1, "session");
+      await useSession(id);
+      if (!target.remote) die(`${id} is a local session: the host reads its folder directly`);
+      if (!mirror) die(`no local folder for ${id} on this machine; pass --dir DIR`);
+      const r = await pushMirror(target, id, mirror);
+      const lines = describePush(r);
+      out(lines.length ? lines.join("\n") : "nothing changed since the last push");
+      if (Object.keys(r.compileErrors).length) process.exit(4);
+      return;
+    }
+
+    case "remote":
+    case "remotes": {
+      const sub = args[1] ?? "ls";
+      if (sub === "ls" || sub === "list") {
+        const all = listRemotes();
+        if (!all.length)
+          return out("(no remotes; add one with: pp remote add <name> <url> --client-id <id>)");
+        for (const [name, r] of all) out(`${name}  ${r.url}  client id ${r.clientId}`);
+        return;
+      }
+      if (sub === "add") {
+        const name = need(2, "remote name");
+        if (!REMOTE_NAME.test(name))
+          die(`a remote name is lowercase letters, digits, - and _ (got "${name}")`);
+        const url = remoteUrl(need(3, "instance URL"));
+        const clientId = str(flags["client-id"]);
+        if (!clientId)
+          die("missing --client-id (shown with the token on the instance's group page)");
+        const secret = await readSecret(`client secret for ${clientId}: `);
+        if (!secret) die("no secret given");
+        // Check the token before saving it, so a typo never lands in the config.
+        target = targetFor(name, { url, clientId }, secret);
+        const me = await api<CloudMe>("/api/me");
+        saveRemote(name, { url, clientId }, secret);
+        out(`saved remote "${name}": ${describeMe(me)}`);
+        out(`secret stored in ${credentialsPath()}`);
+        return;
+      }
+      if (sub === "rm" || sub === "remove") {
+        const name = need(2, "remote name");
+        if (!removeRemote(name)) die(`no remote named "${name}"`);
+        out(
+          `removed remote "${name}" and its secret (the token still works until it is revoked on the instance)`,
+        );
+        return;
+      }
+      if (sub === "test") return out(await describeRemote(need(2, "remote name")));
+      die("usage: pp remote [ls] | add <name> <url> --client-id <id> | rm <name> | test <name>");
     }
 
     default:
@@ -702,7 +918,9 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((e) => {
+// Awaited at top level: otherwise Bun exits while a stdin read is pending
+// (`pp page` without --file, `pp remote add` with a piped secret).
+await main().catch((e) => {
   if (e instanceof ApiError) die(e.message, e.status === 0 ? 2 : 1);
   die(e instanceof Error ? e.message : String(e));
 });

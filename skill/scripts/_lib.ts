@@ -28,6 +28,14 @@ export interface PpConfig {
   root?: string;
   /** Background self-update for release installs (default on). */
   autoUpdate?: boolean;
+  /** Cloud instances by name (`pp remote add`); their secrets live in credentials.json. */
+  remotes?: Record<string, RemoteConfig>;
+}
+
+export interface RemoteConfig {
+  url: string;
+  /** Cloudflare Access service token client id. */
+  clientId: string;
 }
 
 export function ppHome(): string {
@@ -72,11 +80,25 @@ export class ApiError extends Error {
   }
 }
 
+/** Where API calls go: the local host, or a cloud instance (`pp remote`). */
+export interface Target {
+  base: string;
+  /** Extra headers on every request (a remote's Access service token). */
+  headers?: Record<string, string>;
+  /** The remote's name; absent for the local host. */
+  remote?: string;
+}
+
+export function localTarget(): Target {
+  return { base: hostUrl() };
+}
+
 export async function api<T>(
   path: string,
   init: RequestInit & { timeoutMs?: number } = {},
+  target: Target = localTarget(),
 ): Promise<T> {
-  const url = `${hostUrl()}${path}`;
+  const url = `${target.base}${path}`;
   const ctl = new AbortController();
   const timer = init.timeoutMs ? setTimeout(() => ctl.abort(), init.timeoutMs) : null;
   let res: Response;
@@ -84,15 +106,30 @@ export async function api<T>(
     res = await fetch(url, {
       ...init,
       signal: ctl.signal,
-      headers: { "content-type": "application/json", ...init.headers },
+      // A remote behind Cloudflare Access answers a bad token with a redirect to sign-in.
+      redirect: target.remote ? "manual" : "follow",
+      headers: {
+        ...(typeof init.body === "string" ? { "content-type": "application/json" } : {}),
+        ...target.headers,
+        ...init.headers,
+      },
     });
   } catch (e) {
     throw new ApiError(
-      `cannot reach plan-presenter host at ${hostUrl()} (${(e as Error).message}). Run: pp serve`,
+      target.remote
+        ? `cannot reach remote "${target.remote}" at ${target.base} (${(e as Error).message})`
+        : `cannot reach plan-presenter host at ${target.base} (${(e as Error).message}). Run: pp serve`,
       0,
     );
   } finally {
     if (timer) clearTimeout(timer);
+  }
+  if (target.remote && (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400))) {
+    throw new ApiError(
+      `remote "${target.remote}" refused the agent token (Cloudflare Access sent a sign-in redirect). ` +
+        `Check it with: pp remote test ${target.remote}`,
+      401,
+    );
   }
   const text = await res.text();
   if (!res.ok) {

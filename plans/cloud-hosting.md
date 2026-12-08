@@ -58,7 +58,8 @@ host keeps working unchanged for solo use.
 ### Storage
 
 - **D1**: groups, memberships, session index (id, group, title, status),
-  agent tokens (hashed, scoped to a group).
+  agent tokens (Access service token ids, scoped to a group; the secret is
+  shown once and never stored).
 - **Durable Object per session** (SQLite storage): manifest, page sources and
   compiled output, feedback, baselines, batch cursor; holds the live
   WebSockets (hibernation API) and `pp wait` long-polls.
@@ -69,8 +70,13 @@ host keeps working unchanged for solo use.
 
 ### Agents
 
-- An agent still writes `.mdx` files locally. `pp push` / `pp sync` uploads
-  them; `pp wait`, `pp feedback`, and `pp resolve` talk to the instance URL.
+- An agent still writes `.mdx` files locally, in a mirror folder that
+  `pp new --remote` creates. `pp review` / `wait` / `errors` upload its
+  changes first (`pp push` on demand); every session command finds the
+  session's remote from `~/.plan-presenter/remote-sessions.json`.
+- `pp remote add <name> <url> --client-id <id>` asks for the secret, checks it
+  against `/api/me`, and stores it in `~/.plan-presenter/credentials.json`
+  (not `config.json`).
 - Agents authenticate with an Access service token (one per caller) and the
   Worker maps it to a group-scoped agent identity.
 - Agent-written MDX runs as JavaScript in every viewer's browser, so only
@@ -138,16 +144,17 @@ host keeps working unchanged for solo use.
 2. [x] `SessionBackend` seam + `Viewer` + portable page hash; host
        tests still pass (82). Portable entry: `@plan-presenter/host/core`.
 3. [x] Shared session routes module (`routes.ts`, `LiveHub` in `live.ts`); host mounts it; host tests still pass.
-4. [ ] **Current:** `packages/cloud`: Worker, Access JWT verification, D1 schema +
+4. [x] `packages/cloud`: Worker, Access JWT verification, D1 schema +
        migrations, roles, groups/memberships/tokens API, tests
-       (`@cloudflare/vitest-pool-workers`).
-5. [ ] Session DO: backend, shared routes, WebSockets, `wait`, D1 summary sync.
-6. [ ] R2 assets (upload + serve).
-7. [ ] UI: cloud mode (groups, members, agent tokens, per-session socket,
-       Access session expiry).
-8. [ ] CLI: remotes config, `pp new --remote --group`, `pp push`/`pp sync`,
-       service-token auth; SKILL.md.
-9. [ ] README + this plan; stage infra (Worker, D1, R2, Access app + policies,
+       (`@cloudflare/vitest-plugin`, 16 tests).
+5. [x] Session DO: backend, shared routes, WebSockets, `wait`, D1 summary sync.
+6. [x] R2 assets (upload + serve).
+7. [x] UI: cloud mode (groups, members, agent tokens, per-session socket,
+       Access session expiry). Typechecks; not yet clicked through against
+       `wrangler dev`.
+8. [x] CLI: remotes, `pp new --remote [--group]`, mirror push, service-token
+       auth; SKILL.md (`skill/test/remote.test.ts`, 7 tests).
+9. [ ] **Current:** README + this plan; try the UI against `wrangler dev`; stage infra (Worker, D1, R2, Access app + policies,
        API token, DNS) for approval one change at a time; deploy; verify on
        `plans.isozilla.com`.
 
@@ -161,7 +168,19 @@ host keeps working unchanged for solo use.
 
 ## Findings / gotchas
 
-(none yet)
+- `@cloudflare/vitest-pool-workers` is deprecated: use `@cloudflare/vitest-plugin`
+  (`cloudflareTest()`, `exports` from `cloudflare:workers` instead of `SELF`,
+  MSW 3 + `@msw/cloudflare` instead of `fetchMock`).
+- DO RPC return values must be serialisable: `create()` returning a summary
+  with `meta: Record<string, unknown>` failed typecheck (TS2698); it returns
+  nothing and the Worker reads the summary from D1.
+- Bun 1.4.4 exits with code 0 while `Bun.stdin.text()` is pending unless the
+  script has a top-level `await`; `pp page` from stdin was silently broken.
+  `pp.ts` now awaits `main()`.
+- Touching `process.stdin` (even `.isTTY`) before `Bun.stdin.text()` swallows
+  piped input: check with `isatty(0)` from `node:tty`.
+- A send batches all of that reviewer's unsent items, including ones a
+  moderator already resolved (existing store behaviour, kept).
 
 ## Things not to do
 
