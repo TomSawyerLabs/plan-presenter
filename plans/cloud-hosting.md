@@ -165,6 +165,16 @@ host keeps working unchanged for solo use.
    yes, Workers Paid; nothing else here should cost extra at team size.
 2. Which Google Workspace domain is the sign-in domain? (Needed only at the
    infra step.)
+3. Where does the instance's config live (account id, D1 id, Access team
+   domain and AUD), given this repo is public? Recommendation: a
+   `plan-presenter/wrangler.isozilla.jsonc` in the ops repo that extends this
+   package's config, deployed with `wrangler deploy --config <it>`; secrets
+   (`ADMIN_EMAILS`, `CF_API_TOKEN`) set with `wrangler secret put`.
+4. Trying the UI before deploying: `wrangler dev` cannot sign anyone in
+   (Access JWTs come from the real team), and a local auth bypass is off the
+   table. Recommendation: verify the UI on the real instance right after the
+   first deploy, before inviting anyone.
+5. Push the three commits (`9118ff9`, `b8f6523`, `d9a7e1b`) to `master`?
 
 ## Findings / gotchas
 
