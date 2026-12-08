@@ -2,8 +2,8 @@
 
 ## Goal
 
-Run plan-presenter as a team service on Cloudflare: everyone signs in through
-Cloudflare Access, sessions are organised into groups, and some co-workers get
+Run plan-presenter as a team service on Cloudflare: members sign in with
+passkeys and guests comment through private links, sessions are organised into groups, and some co-workers get
 more trusted roles on some groups. Anyone with access can leave feedback and
 questions, and people (or agents) review and act on them later. The local Bun
 host keeps working unchanged for solo use.
@@ -18,8 +18,9 @@ host keeps working unchanged for solo use.
 ## Decisions already made (don't re-ask)
 
 - Runtime: a Cloudflare Worker (not a tunnelled Bun host).
-- Authentication: Cloudflare Access. The Worker also verifies the
-  `Cf-Access-Jwt-Assertion` JWT itself; it never trusts headers alone.
+- ~~Authentication: Cloudflare Access~~, superseded 2026-12-08 by our own auth
+  (below). Access stays in front only until our own auth works on the real
+  hostname.
 - Hostname: `plans.isozilla.com`.
 - (2026-12-08) Design below approved, including all four former open
   questions: roles Admin / Contributor / Reviewer (Viewer later if needed);
@@ -35,6 +36,49 @@ host keeps working unchanged for solo use.
   `master`. ops never deploys by hand, so the earlier `wrangler deploy
 --config` idea is dropped. All five instance values are Worker secrets set
   by hand, so this public repo stays instance-free.
+- (2026-12-08) **Our own auth instead of Cloudflare Access.** Primary users
+  (members) sign in with passkeys; guest commenters need no passkey, a private
+  per-commenter URL is enough. Invited only: nobody can sign up. No email
+  sending.
+
+## Design: our own auth (proposed 2026-12-08, awaiting approval)
+
+Replaces "Authentication vs. authorization" and "Agent tokens" below.
+
+- **Members** (admins, contributors, reviewers) sign in with **passkeys**
+  (WebAuthn, `@simplewebauthn/server` + `/browser`, the standard library that
+  better-auth's passkey plugin wraps; better-auth itself is built around email
+  accounts, which this model has none of).
+  - **Invite = enrollment link.** Adding someone to a group (or making them an
+    admin) produces a single-use link, valid 7 days, that the inviter sends
+    however they like. Opening it registers a passkey and signs them in.
+  - **More devices**: add another passkey from the account page while signed
+    in (phones work through the browser's QR/hybrid flow). **Lost every
+    passkey**: an admin, or a contributor of one of their groups, issues a new
+    enrollment link; old passkeys can be revoked there too.
+  - **First admin**: while there is no admin, `/setup` takes the `SETUP_TOKEN`
+    Worker secret once and enrolls an admin; after that it is closed. Admin is
+    a flag in D1 (replaces `ADMIN_EMAILS`).
+- **Guests** (commenters): a contributor makes a private link per person for
+  one session, as local `pp invite` does: their name is stamped on their
+  feedback, they edit only their own items, and they see only that session.
+  No account, no passkey. Revocable from the session.
+- **Links and cookies**: link tokens are 256-bit random, stored as SHA-256
+  hashes. Opening a link exchanges it for a session cookie and drops it from
+  the address bar. Sessions are server-side rows in D1; the cookie is
+  `__Host-` prefixed, HttpOnly, Secure, SameSite=Lax, 30 days sliding.
+  Non-GET requests and WebSocket upgrades must carry a matching `Origin`.
+- **Agents**: app-issued tokens (`pp_…`), hashed in D1, one group each, shown
+  once, sent as `Authorization: Bearer`. `pp remote add <name> <url>` asks for
+  the token. This drops Access service tokens, `CF_API_TOKEN`, and
+  `CF_ACCOUNT_ID`.
+- **Abuse limits**: the Workers rate-limiting binding on setup, enrollment,
+  sign-in, and link exchange.
+- **Secrets**: only `SETUP_TOKEN`. The WebAuthn relying party is the request's
+  hostname, which can only be the custom domain (no `workers.dev`).
+- **Cut-over**: deploy behind Access first (two sign-ins while testing), verify
+  on `plans.isozilla.com`, then tombstone the Access app in ops and delete the
+  Access API token made on 2026-12-08.
 
 ## Design
 
@@ -163,22 +207,30 @@ host keeps working unchanged for solo use.
        `wrangler dev`.
 8. [x] CLI: remotes, `pp new --remote [--group]`, mirror push, service-token
        auth; SKILL.md (`skill/test/remote.test.ts`, 7 tests).
-9. [ ] **Current:** deploy, one approved change at a time:
+9. [ ] Deploy (paused at 4 for the auth change), one approved change at a time:
    1. [x] `wrangler.jsonc`: secrets only, no `workers.dev` or preview URLs,
           D1 bound by name; `deploy` script applies D1 migrations.
    2. [x] ops: support `any_valid_service_token` in Access policy includes.
    3. [x] ops: `plans.isozilla.com` entry (D1, R2, provisioned Worker, custom
           domain, Access app with Allow + Service Auth). Dry-run, approval, push.
-   4. [ ] **Current** Human: account API token with Access: Service Tokens Edit.
+   4. [x] Human: account API token with Access: Service Tokens Edit.
    5. [ ] Human: the five Worker secrets (AUD from the new Access app).
    6. [ ] Human: connect Workers Builds (root: repo root; build `bun run
  build`; deploy `bun run --cwd packages/cloud deploy`).
    7. [ ] Verify on `plans.isozilla.com` (sign in, make a group, a session,
           an agent token, `pp remote add`) before inviting anyone.
+10. [ ] **Current:** own auth (needs design approval): D1 migration (passkeys,
+        auth sessions, enrollment and guest links, app agent tokens; drop
+        email-keyed admin), Worker routes, UI (setup, enroll, sign-in,
+        account, invite and guest-link controls), `pp remote` bearer tokens,
+        tests, README/SKILL.md. Then steps 5–7 with `SETUP_TOKEN` only, and
+        the Access cut-over.
 
 ## Open questions
 
-None.
+1. Approve the own-auth design above?
+2. Guest links: one session each (recommended, same as local `pp invite`), or
+   a whole group?
 
 ## Findings / gotchas
 
