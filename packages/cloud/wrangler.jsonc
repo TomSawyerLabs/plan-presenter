@@ -1,11 +1,16 @@
-// Base Worker config: what every instance shares, and what local dev and tests
-// run. Instance values (account, D1 database id, hostname, Access team and
-// AUD) are not in this public repo: see README "Cloud instance".
+// The Worker config every instance shares. Instance values are Worker secrets
+// (see "secrets" below), so this public repo names no account, team, or
+// hostname; the hostname, D1, R2, and Access app are the instance's own infra
+// (README "Cloud instance").
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "plan-presenter",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
+  // Only the Access-protected custom domain serves it: no *.workers.dev or
+  // preview URLs, which Access does not cover.
+  "workers_dev": false,
+  "preview_urls": false,
   "observability": { "enabled": true },
   // The built UI (packages/ui/dist). Access protects these too: it sits in
   // front of everything on the hostname.
@@ -22,21 +27,26 @@
   "d1_databases": [
     {
       "binding": "DB",
+      // Bound by name: wrangler looks the database up in the account.
       "database_name": "plan-presenter",
-      "database_id": "00000000-0000-0000-0000-000000000000",
       "migrations_dir": "migrations",
     },
   ],
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "plan-presenter-files" }],
-  "vars": {
-    // Access team domain, e.g. "example.cloudflareaccess.com".
-    "ACCESS_TEAM_DOMAIN": "",
-    // Application Audience (AUD) tag of the Access application.
-    "ACCESS_AUD": "",
-    // Account that owns the Access app (for minting agent service tokens).
-    "CF_ACCOUNT_ID": "",
+  // Set on the Worker (dashboard, or `wrangler secret put`) before the first
+  // deploy; a deploy fails while any is missing.
+  //   ACCESS_TEAM_DOMAIN  Access team domain, e.g. "example.cloudflareaccess.com"
+  //   ACCESS_AUD          Application Audience (AUD) tag of the Access application
+  //   CF_ACCOUNT_ID       account that owns the Access app (mints agent tokens)
+  //   CF_API_TOKEN        account token with Access: Service Tokens Edit
+  //   ADMIN_EMAILS        comma-separated instance admins
+  "secrets": {
+    "required": [
+      "ACCESS_TEAM_DOMAIN",
+      "ACCESS_AUD",
+      "CF_ACCOUNT_ID",
+      "CF_API_TOKEN",
+      "ADMIN_EMAILS",
+    ],
   },
-  // Set with `wrangler secret put`: ADMIN_EMAILS (comma-separated), and
-  // CF_API_TOKEN (account token with Access: Service Tokens Edit).
-  "secrets": { "required": ["ADMIN_EMAILS", "CF_API_TOKEN"] },
 }

@@ -26,6 +26,15 @@ host keeps working unchanged for solo use.
   Access sign-in = Google Workspace domain + one-time PIN for named outside
   emails; only admins add contributors, contributors add reviewers; start
   with one instance, code supports more.
+- (2026-12-08) The account is on Workers Paid. The sign-in domain and named
+  outside emails live in the ops repo (private), not here. Push to `master`
+  approved for the build commits.
+- (2026-12-08) Deploy the ops way: ops (`cinderblock/ops`, private) declares the
+  D1 database, R2 bucket, empty Worker, custom domain, and Access app with its
+  two policies; Cloudflare Workers Builds deploys the code from this repo's
+  `master`. ops never deploys by hand, so the earlier `wrangler deploy
+--config` idea is dropped. All five instance values are Worker secrets set
+  by hand, so this public repo stays instance-free.
 
 ## Design
 
@@ -154,27 +163,23 @@ host keeps working unchanged for solo use.
        `wrangler dev`.
 8. [x] CLI: remotes, `pp new --remote [--group]`, mirror push, service-token
        auth; SKILL.md (`skill/test/remote.test.ts`, 7 tests).
-9. [ ] **Current:** README + this plan; try the UI against `wrangler dev`; stage infra (Worker, D1, R2, Access app + policies,
-       API token, DNS) for approval one change at a time; deploy; verify on
-       `plans.isozilla.com`.
+9. [ ] **Current:** deploy, one approved change at a time:
+   1. [x] `wrangler.jsonc`: secrets only, no `workers.dev` or preview URLs,
+          D1 bound by name; `deploy` script applies D1 migrations.
+   2. [ ] ops: support `any_valid_service_token` in Access policy includes.
+   3. [ ] ops: `plans.isozilla.com` entry (D1, R2, provisioned Worker, custom
+          domain, Access app with Allow + Service Auth). Dry-run, approval, push.
+   4. [ ] Human: account API token with Access: Service Tokens Edit.
+   5. [ ] Human: the five Worker secrets (AUD from the new Access app).
+   6. [ ] Human: connect Workers Builds (root: repo root; build `bun run
+ build`; deploy `bun run --cwd packages/cloud deploy`).
+   7. [ ] Verify on `plans.isozilla.com` (sign in, make a group, a session,
+          an agent token, `pp remote add`) before inviting anyone.
 
 ## Open questions
 
-1. Is the Cloudflare account on **Workers Paid** ($5/month)? MDX compiling
-   needs more than the free plan's 10 ms CPU per request. Recommendation:
-   yes, Workers Paid; nothing else here should cost extra at team size.
-2. Which Google Workspace domain is the sign-in domain? (Needed only at the
-   infra step.)
-3. Where does the instance's config live (account id, D1 id, Access team
-   domain and AUD), given this repo is public? Recommendation: a
-   `plan-presenter/wrangler.isozilla.jsonc` in the ops repo that extends this
-   package's config, deployed with `wrangler deploy --config <it>`; secrets
-   (`ADMIN_EMAILS`, `CF_API_TOKEN`) set with `wrangler secret put`.
-4. Trying the UI before deploying: `wrangler dev` cannot sign anyone in
-   (Access JWTs come from the real team), and a local auth bypass is off the
-   table. Recommendation: verify the UI on the real instance right after the
-   first deploy, before inviting anyone.
-5. Push the three commits (`9118ff9`, `b8f6523`, `d9a7e1b`) to `master`?
+1. Which address is the admin (`ADMIN_EMAILS`)? It must be the address you
+   sign in with through Access.
 
 ## Findings / gotchas
 

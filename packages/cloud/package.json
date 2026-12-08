@@ -9,7 +9,7 @@
     "typecheck": "wrangler types --check && tsc --noEmit && tsc --noEmit -p test",
     "test": "vitest run",
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy"
   },
   "dependencies": {
     "@plan-presenter/host": "workspace:*",

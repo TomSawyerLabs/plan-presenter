@@ -65,8 +65,25 @@ bun run typecheck   # wrangler types --check + tsc
 bun run test        # Vitest in workerd (@cloudflare/vitest-plugin)
 ```
 
-`wrangler.jsonc` deliberately holds no instance values (D1 id, Access team and
-audience, account id); each deployment supplies its own.
+### Deploying an instance
+
+`wrangler.jsonc` holds no instance values; each instance supplies its own:
+
+1. In the Cloudflare account: a D1 database `plan-presenter`, an R2 bucket
+   `plan-presenter-files`, a Worker `plan-presenter` with a custom domain, and
+   an Access application on that hostname with two policies: **Allow** (who
+   may sign in) and **Service Auth** (any valid service token; the Worker
+   accepts only tokens minted for a group). The Worker has no `workers.dev` or
+   preview URL, since Access covers only the custom domain.
+2. An account API token with **Access: Service Tokens Edit**, for minting agent
+   tokens.
+3. Worker secrets, set before the first deploy (a deploy fails while one is
+   missing): `ACCESS_TEAM_DOMAIN` (`<team>.cloudflareaccess.com`), `ACCESS_AUD`
+   (the Access application's AUD tag), `CF_ACCOUNT_ID`, `CF_API_TOKEN`, and
+   `ADMIN_EMAILS` (comma-separated).
+4. Deploy from the repo root (Cloudflare Workers Builds, or by hand):
+   `bun run build`, then `bun run --cwd packages/cloud deploy`, which applies
+   D1 migrations and deploys.
 
 ## Layout
 
