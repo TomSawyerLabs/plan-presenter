@@ -166,10 +166,10 @@ host keeps working unchanged for solo use.
 9. [ ] **Current:** deploy, one approved change at a time:
    1. [x] `wrangler.jsonc`: secrets only, no `workers.dev` or preview URLs,
           D1 bound by name; `deploy` script applies D1 migrations.
-   2. [ ] ops: support `any_valid_service_token` in Access policy includes.
-   3. [ ] ops: `plans.isozilla.com` entry (D1, R2, provisioned Worker, custom
+   2. [x] ops: support `any_valid_service_token` in Access policy includes.
+   3. [x] ops: `plans.isozilla.com` entry (D1, R2, provisioned Worker, custom
           domain, Access app with Allow + Service Auth). Dry-run, approval, push.
-   4. [ ] Human: account API token with Access: Service Tokens Edit.
+   4. [ ] **Current** Human: account API token with Access: Service Tokens Edit.
    5. [ ] Human: the five Worker secrets (AUD from the new Access app).
    6. [ ] Human: connect Workers Builds (root: repo root; build `bun run
  build`; deploy `bun run --cwd packages/cloud deploy`).
@@ -178,8 +178,7 @@ host keeps working unchanged for solo use.
 
 ## Open questions
 
-1. Which address is the admin (`ADMIN_EMAILS`)? It must be the address you
-   sign in with through Access.
+None.
 
 ## Findings / gotchas
 
@@ -189,6 +188,9 @@ host keeps working unchanged for solo use.
 - DO RPC return values must be serialisable: `create()` returning a summary
   with `meta: Record<string, unknown>` failed typecheck (TS2698); it returns
   nothing and the Worker reads the summary from D1.
+- ops `6d6c9fa8` applied (Cloudflare run 48173308687, sync-verify green);
+  `plans.isozilla.com` answers 302 to the Access login. Steps 4 and 5 are one
+  sitting: the token secret is shown once and goes straight into the Worker.
 - Bun 1.4.4 exits with code 0 while `Bun.stdin.text()` is pending unless the
   script has a top-level `await`; `pp page` from stdin was silently broken.
   `pp.ts` now awaits `main()`.
