@@ -414,6 +414,20 @@ textarea {
 .pp-marker-resolved {
   background: var(--pp-text-muted);
 }
+.pp-page-wrap.pp-page-wide {
+  max-width: none;
+}
+.pp-embed iframe {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--pp-border);
+  border-radius: 6px;
+  background: var(--pp-bg);
+}
+.pp-embed-note {
+  margin-top: 4px;
+  font-size: 0.85rem;
+}
 .pp-page {
   position: relative;
   min-width: 0;

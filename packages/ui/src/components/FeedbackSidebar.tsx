@@ -242,9 +242,10 @@ function FeedbackCard({
         {resolved && <span className="pp-tag pp-tag-ok">resolved</span>}
         {orphaned && <span className="pp-tag pp-tag-warn">block changed</span>}
       </div>
+      {item.anchor.item && <div className="pp-fb-excerpt pp-muted">{item.anchor.item.label}</div>}
       {item.anchor.selection ? (
         <blockquote className="pp-fb-quote">{item.anchor.selection}</blockquote>
-      ) : item.anchor.block ? (
+      ) : item.anchor.item ? null : item.anchor.block ? (
         <div className="pp-fb-excerpt pp-muted">{item.anchor.block.excerpt}</div>
       ) : null}
       {item.body && <div className="pp-fb-body">{item.body}</div>}

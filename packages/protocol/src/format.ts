@@ -73,6 +73,11 @@ export function formatFeedbackMarkdown(
       const who = f.reviewer ? ` — Reviewer: ${reviewerLabel(f.reviewer)}` : "";
       lines.push(`### ${KIND_VERB[f.kind]} · ${where} · id ${f.id}${status}${who}`);
       if (f.anchor.block?.excerpt) lines.push(`Block: "${f.anchor.block.excerpt}"`);
+      if (f.anchor.item) {
+        const it = f.anchor.item;
+        lines.push(`Item: "${it.label}" (data-pp-item="${it.id}")`);
+        if (it.excerpt && it.excerpt !== it.label) lines.push(`Item text: "${it.excerpt}"`);
+      }
       if (f.kind === "error" && f.data && typeof f.data === "object") {
         const d = f.data as { source?: string; detail?: string | null; count?: number };
         lines.push(

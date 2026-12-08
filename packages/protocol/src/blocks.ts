@@ -111,4 +111,5 @@ export const KNOWN_COMPONENTS = [
   "Video",
   "Audio",
   "Image",
+  "Embed",
 ] as const;

@@ -124,6 +124,8 @@ export const PageFrontmatter = z.looseObject({
   title: z.string().optional(),
   /** Lower sorts first when the manifest doesn't pin an order. */
   order: z.number().optional(),
+  /** Use the full window width (for wide `<Embed>` pages such as tables). */
+  wide: z.boolean().optional(),
 });
 export type PageFrontmatter = z.infer<typeof PageFrontmatter>;
 
@@ -223,6 +225,17 @@ export const Author = z.enum(["human", "agent", "system"]);
 export type Author = z.infer<typeof Author>;
 
 /** Where on the page a feedback item is attached. `null` block = whole page. */
+/** An element of an embedded page that the page marked with `data-pp-item`. */
+export const EmbedItem = z.object({
+  /** The `data-pp-item` value: stable across re-renders of the embedded page. */
+  id: z.string().min(1).max(500),
+  /** `data-pp-label`, else the element's first text. */
+  label: z.string().max(500),
+  /** The element's text when the feedback was left, trimmed to ~200 chars. */
+  excerpt: z.string().max(1000).default(""),
+});
+export type EmbedItem = z.infer<typeof EmbedItem>;
+
 export const Anchor = z.object({
   pageId: PageId,
   blockId: z.string().nullable(),
@@ -235,6 +248,12 @@ export const Anchor = z.object({
    * feedback (charts etc.) the component's `id` prop.
    */
   targetId: z.string().nullable().default(null),
+  /**
+   * An item inside an embedded page (`<Embed>`): the nearest element marked
+   * `data-pp-item` where the human started the feedback. `blockId` is then the
+   * embed's block.
+   */
+  item: EmbedItem.optional(),
 });
 export type Anchor = z.infer<typeof Anchor>;
 

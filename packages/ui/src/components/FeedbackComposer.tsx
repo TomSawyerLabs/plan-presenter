@@ -3,13 +3,15 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import type { BlockInfo, FeedbackKind } from "@plan-presenter/protocol";
+import type { BlockInfo, EmbedItem, FeedbackKind } from "@plan-presenter/protocol";
 import { useSession } from "../state.tsx";
 
 export interface ComposerTarget {
   block: BlockInfo;
   selection: string | null;
   targetId: string | null;
+  /** Set when the feedback is on an item inside an `<Embed>`. */
+  item?: EmbedItem;
   top: number;
   left: number;
   width: number;
@@ -76,6 +78,7 @@ export function FeedbackComposer({
           block: target.block,
           selection: target.selection,
           targetId: target.targetId,
+          ...(target.item ? { item: target.item } : {}),
         },
       });
       onClose();
@@ -95,8 +98,14 @@ export function FeedbackComposer({
     >
       <div className="pp-composer-head">
         <span className="pp-muted">
-          {target.block.type} · line {target.block.line.start}
-          {target.block.line.end !== target.block.line.start ? `–${target.block.line.end}` : ""}
+          {target.item ? (
+            target.item.label
+          ) : (
+            <>
+              {target.block.type} · line {target.block.line.start}
+              {target.block.line.end !== target.block.line.start ? `–${target.block.line.end}` : ""}
+            </>
+          )}
         </span>
         <button type="button" className="pp-icon-button" onClick={onClose} aria-label="Close">
           ×

@@ -247,7 +247,9 @@ Sessions live under `~/.plan-presenter/sessions/<id>` by default, or anywhere
 and free text; answers arrive as feedback), `<Folder path>` and
 `[text](file:///…)` (opens the OS file manager on the host machine, only inside
 the session's allowed roots; never executes anything), `<Callout>`, `<Section>`,
-`<Columns>`/`<Column>`, `<Figure>`, `<Stat>`, `<Video>`, `<Audio>`, plus plain
+`<Columns>`/`<Column>`, `<Figure>`, `<Stat>`, `<Video>`, `<Audio>`, `<Embed>` (an
+interactive HTML page from the session whose `data-pp-item` elements take
+feedback one by one), plus plain
 GFM Markdown. Full reference: [`skill/reference/authoring.md`](skill/reference/authoring.md).
 
 ## Render errors go to the agent, not the human

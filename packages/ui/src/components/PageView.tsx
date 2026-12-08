@@ -29,6 +29,7 @@ import { BLOCK_ATTR, type BlockInfo, type Feedback } from "@plan-presenter/proto
 import { useSession } from "../state.tsx";
 import { mdxComponents } from "./mdx/index.ts";
 import { FeedbackComposer, type ComposerTarget } from "./FeedbackComposer.tsx";
+import { EmbedHostContext, type EmbedHost } from "./mdx/Embed.tsx";
 import { RenderProblem } from "./RenderProblem.tsx";
 
 /**
@@ -224,20 +225,23 @@ export function PageView({ onFocusFeedback, focusedBlockId }: PageViewProps) {
     }
   }, [pageFeedback, focusedBlockId, Content, changedKey]);
 
-  const blockFromElement = (el: HTMLElement): { el: HTMLElement; info: BlockInfo } | null => {
-    const blockEl = el.closest<HTMLElement>(`[${BLOCK_ATTR}]`);
-    if (!blockEl) return null;
-    const id = blockEl.getAttribute(BLOCK_ATTR)!;
-    const known = blocksById.get(id);
-    const [s, e] = (blockEl.getAttribute("data-pp-line") ?? "0-0").split("-").map(Number);
-    const info: BlockInfo = known ?? {
-      id,
-      type: blockEl.getAttribute("data-pp-type") ?? "unknown",
-      line: { start: s ?? 0, end: e ?? s ?? 0 },
-      excerpt: (blockEl.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 120),
-    };
-    return { el: blockEl, info };
-  };
+  const blockFromElement = useCallback(
+    (el: HTMLElement): { el: HTMLElement; info: BlockInfo } | null => {
+      const blockEl = el.closest<HTMLElement>(`[${BLOCK_ATTR}]`);
+      if (!blockEl) return null;
+      const id = blockEl.getAttribute(BLOCK_ATTR)!;
+      const known = blocksById.get(id);
+      const [s, e] = (blockEl.getAttribute("data-pp-line") ?? "0-0").split("-").map(Number);
+      const info: BlockInfo = known ?? {
+        id,
+        type: blockEl.getAttribute("data-pp-type") ?? "unknown",
+        line: { start: s ?? 0, end: e ?? s ?? 0 },
+        excerpt: (blockEl.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 120),
+      };
+      return { el: blockEl, info };
+    },
+    [blocksById],
+  );
 
   const openComposerFor = (blockEl: HTMLElement, info: BlockInfo, selection: string | null) => {
     const root = containerRef.current!;
@@ -256,6 +260,29 @@ export function PageView({ onFocusFeedback, focusedBlockId }: PageViewProps) {
       width: Math.min(r.width, 520),
     });
   };
+
+  // Embedded pages open the composer under one of their items.
+  const embedHost = useMemo<EmbedHost>(
+    () => ({
+      feedback: pageFeedback,
+      openItem: ({ blockEl, item, rect, selection }) => {
+        const root = containerRef.current;
+        const found = blockFromElement(blockEl);
+        if (!root || !found) return;
+        const rootR = root.getBoundingClientRect();
+        setTarget({
+          block: found.info,
+          selection,
+          targetId: blockEl.dataset.ppTarget ?? null,
+          item,
+          top: rect.bottom - rootR.top + 6,
+          left: Math.max(0, rect.left - rootR.left),
+          width: Math.min(Math.max(rect.width, 320), 520),
+        });
+      },
+    }),
+    [pageFeedback, blockFromElement],
+  );
 
   const onClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const el = e.target as HTMLElement;
@@ -297,7 +324,7 @@ export function PageView({ onFocusFeedback, focusedBlockId }: PageViewProps) {
   if (!page) return <div className="pp-empty">No page selected.</div>;
 
   return (
-    <div className="pp-page-wrap">
+    <div className={`pp-page-wrap${page.frontmatter.wide === true ? " pp-page-wide" : ""}`}>
       <div className="pp-gutter" aria-hidden={markers.length === 0}>
         {markers.map((m) => (
           <button
@@ -323,11 +350,13 @@ export function PageView({ onFocusFeedback, focusedBlockId }: PageViewProps) {
         ) : (
           Content && (
             <MDXProvider components={components}>
-              <PageErrorBoundary resetKey={`${page.id}:${page.hash}`}>
-                <article className="pp-article">
-                  <Content />
-                </article>
-              </PageErrorBoundary>
+              <EmbedHostContext.Provider value={embedHost}>
+                <PageErrorBoundary resetKey={`${page.id}:${page.hash}`}>
+                  <article className="pp-article">
+                    <Content />
+                  </article>
+                </PageErrorBoundary>
+              </EmbedHostContext.Provider>
             </MDXProvider>
           )
         )}

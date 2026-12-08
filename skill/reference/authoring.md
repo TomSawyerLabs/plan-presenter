@@ -129,6 +129,28 @@ Standard Markdown/HTML, relative to the session directory:
 Anything under the session directory is served read-only. Copy files in; do
 not link to paths outside it.
 
+### `<Embed>` — an interactive HTML page, with feedback per item
+
+```mdx
+---
+title: Comparison
+wide: true
+---
+
+<Embed src="assets/matrix.html" id="matrix" height="85vh" title="Feature matrix" />
+```
+
+Shows an HTML page from the session (copy it under `assets/`) in a frame, with
+its own scripts, filters and clicks intact. Mark the elements people should
+comment on with `data-pp-item="<stable id>"` and, optionally,
+`data-pp-label="<short name>"`; the nearest marked ancestor wins. Hovering one
+shows a 💬 button that opens the composer under it; selecting text inside one
+quotes it. Feedback comes back with an `Item:` line naming the label and id.
+Use ids that survive re-renders (a name path, not a row index). The page
+reloads when its assets change. `wide: true` in the frontmatter lets the page
+use the full window width. A page from another origin still shows, but only
+the embed as a whole takes feedback.
+
 ### Code
 
 Fenced code blocks render monospaced with the language shown. Keep snippets

@@ -14,6 +14,7 @@ import {
   Video,
 } from "./Basics.tsx";
 import { Chart } from "./Chart.tsx";
+import { Embed } from "./Embed.tsx";
 import { Folder } from "./Folder.tsx";
 import { Mermaid } from "./Mermaid.tsx";
 import { Question } from "./Question.tsx";
@@ -44,6 +45,7 @@ export const mdxComponents: MDXComponents = {
   Video,
   Audio,
   Image: Img,
+  Embed,
 };
 
 export {
@@ -53,6 +55,7 @@ export {
   Chart,
   Column,
   Columns,
+  Embed,
   Figure,
   Folder,
   Img,
