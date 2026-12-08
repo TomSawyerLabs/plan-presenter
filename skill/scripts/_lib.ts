@@ -34,8 +34,6 @@ export interface PpConfig {
 
 export interface RemoteConfig {
   url: string;
-  /** Cloudflare Access service token client id. */
-  clientId: string;
 }
 
 export function ppHome(): string {
@@ -83,7 +81,7 @@ export class ApiError extends Error {
 /** Where API calls go: the local host, or a cloud instance (`pp remote`). */
 export interface Target {
   base: string;
-  /** Extra headers on every request (a remote's Access service token). */
+  /** Extra headers on every request (a remote's agent token). */
   headers?: Record<string, string>;
   /** The remote's name; absent for the local host. */
   remote?: string;
@@ -106,8 +104,6 @@ export async function api<T>(
     res = await fetch(url, {
       ...init,
       signal: ctl.signal,
-      // A remote behind Cloudflare Access answers a bad token with a redirect to sign-in.
-      redirect: target.remote ? "manual" : "follow",
       headers: {
         ...(typeof init.body === "string" ? { "content-type": "application/json" } : {}),
         ...target.headers,
@@ -124,9 +120,9 @@ export async function api<T>(
   } finally {
     if (timer) clearTimeout(timer);
   }
-  if (target.remote && (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400))) {
+  if (target.remote && res.status === 401) {
     throw new ApiError(
-      `remote "${target.remote}" refused the agent token (Cloudflare Access sent a sign-in redirect). ` +
+      `remote "${target.remote}" refused the agent token (revoked, or mistyped). ` +
         `Check it with: pp remote test ${target.remote}`,
       401,
     );

@@ -1,19 +1,18 @@
-// The Worker config every instance shares. Instance values are Worker secrets
-// (see "secrets" below), so this public repo names no account, team, or
-// hostname; the hostname, D1, R2, and Access app are the instance's own infra
-// (README "Cloud instance").
+// The Worker config every instance shares. It names no account or hostname:
+// the hostname, D1, and R2 are the instance's own infra, and its one secret is
+// set on the Worker (README "Deploying an instance").
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "plan-presenter",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
-  // Only the Access-protected custom domain serves it: no *.workers.dev or
-  // preview URLs, which Access does not cover.
+  // Only the custom domain serves it: passkeys are bound to that hostname, so
+  // no *.workers.dev or preview URLs.
   "workers_dev": false,
   "preview_urls": false,
   "observability": { "enabled": true },
-  // The built UI (packages/ui/dist). Access protects these too: it sits in
-  // front of everything on the hostname.
+  // The built UI (packages/ui/dist). It is public; every API call and socket
+  // needs a sign-in.
   "assets": {
     "directory": "../ui/dist",
     "binding": "ASSETS",
@@ -33,20 +32,17 @@
     },
   ],
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "plan-presenter-files" }],
+  // Sign-in, setup, and link endpoints, per client IP. Cloudflare has no
+  // spending cap and these are the unauthenticated surface. The namespace id
+  // is an account-wide counter: keep it unique in the account.
+  "ratelimits": [
+    { "name": "AUTH_LIMIT", "namespace_id": "7101", "simple": { "limit": 30, "period": 60 } },
+  ],
   // Set on the Worker (dashboard, or `wrangler secret put`) before the first
-  // deploy; a deploy fails while any is missing.
-  //   ACCESS_TEAM_DOMAIN  Access team domain, e.g. "example.cloudflareaccess.com"
-  //   ACCESS_AUD          Application Audience (AUD) tag of the Access application
-  //   CF_ACCOUNT_ID       account that owns the Access app (mints agent tokens)
-  //   CF_API_TOKEN        account token with Access: Service Tokens Edit
-  //   ADMIN_EMAILS        comma-separated instance admins
+  // deploy; a deploy fails while it is missing.
+  //   SETUP_TOKEN  at least 24 random characters; whoever has it can create the
+  //                first admin at /#/setup, once, while there is no admin.
   "secrets": {
-    "required": [
-      "ACCESS_TEAM_DOMAIN",
-      "ACCESS_AUD",
-      "CF_ACCOUNT_ID",
-      "CF_API_TOKEN",
-      "ADMIN_EMAILS",
-    ],
+    "required": ["SETUP_TOKEN"],
   },
 }

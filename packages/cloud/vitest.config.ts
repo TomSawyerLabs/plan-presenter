@@ -11,13 +11,7 @@ export default defineConfig(async () => {
         miniflare: {
           bindings: {
             TEST_MIGRATIONS: migrations,
-            // Test instance: tokens are signed by a key the tests generate and
-            // serve as this team's certs (see test/access.ts).
-            ACCESS_TEAM_DOMAIN: "pp-test.cloudflareaccess.com",
-            ACCESS_AUD: "pp-test-audience-0123456789abcdef",
-            ADMIN_EMAILS: "admin@example.com",
-            CF_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
-            CF_API_TOKEN: "test-api-token-not-a-real-secret",
+            SETUP_TOKEN: "test-setup-token-0123456789abcdef",
           },
         },
       }),

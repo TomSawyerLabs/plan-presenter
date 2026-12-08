@@ -19,7 +19,7 @@ import {
 
 /** Secrets, kept out of config.json so that file can be shown or shared. */
 interface Credentials {
-  remotes: Record<string, { clientSecret: string }>;
+  remotes: Record<string, { token: string }>;
 }
 
 /** A session that lives on a remote, and the local folder the agent writes it in. */
@@ -52,11 +52,11 @@ export function listRemotes(): [string, RemoteConfig][] {
   return Object.entries(loadConfig().remotes ?? {});
 }
 
-export function saveRemote(name: string, remote: RemoteConfig, clientSecret: string): void {
+export function saveRemote(name: string, remote: RemoteConfig, token: string): void {
   const cfg = loadConfig();
   cfg.remotes = { ...cfg.remotes, [name]: remote };
   const creds = loadCredentials();
-  creds.remotes[name] = { clientSecret };
+  creds.remotes[name] = { token };
   saveCredentials(creds);
   saveConfig(cfg);
 }
@@ -72,15 +72,11 @@ export function removeRemote(name: string): boolean {
   return true;
 }
 
-export function targetFor(name: string, remote: RemoteConfig, clientSecret: string): Target {
-  return {
-    base: remote.url,
-    remote: name,
-    headers: { "CF-Access-Client-Id": remote.clientId, "CF-Access-Client-Secret": clientSecret },
-  };
+export function targetFor(name: string, remote: RemoteConfig, token: string): Target {
+  return { base: remote.url, remote: name, headers: { authorization: `Bearer ${token}` } };
 }
 
-/** The API target for a configured remote; throws when it or its secret is missing. */
+/** The API target for a configured remote; throws when it or its token is missing. */
 export function remoteTarget(name: string): Target {
   const remote = loadConfig().remotes?.[name];
   if (!remote) {
@@ -89,10 +85,10 @@ export function remoteTarget(name: string): Target {
       `no remote named "${name}"${known.length ? ` (known: ${known.join(", ")})` : ""}; add it with: pp remote add`,
     );
   }
-  const secret = loadCredentials().remotes[name]?.clientSecret;
-  if (!secret)
-    throw new Error(`remote "${name}" has no secret in ${credentialsPath()}; re-run pp remote add`);
-  return targetFor(name, remote, secret);
+  const token = loadCredentials().remotes[name]?.token;
+  if (!token)
+    throw new Error(`remote "${name}" has no token in ${credentialsPath()}; re-run pp remote add`);
+  return targetFor(name, remote, token);
 }
 
 /** Normalise and check a remote's base URL: https, except for a local dev Worker. */

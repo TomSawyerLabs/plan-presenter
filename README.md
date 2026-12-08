@@ -30,26 +30,40 @@ networks only.
 
 ## Cloud instance (shared with a team)
 
-`packages/cloud` runs the same sessions as a Cloudflare Worker behind
-Cloudflare Access sign-in, for a team. Sessions belong to **groups**:
+`packages/cloud` runs the same sessions as a Cloudflare Worker, for a team.
+It is invite-only and sends no email. Sessions belong to **groups**:
 
-- **Admins** (the `ADMIN_EMAILS` secret) create groups and manage anyone.
+- **Admins** (instance-wide) create groups and manage anyone. The first admin
+  sets the instance up; admins can make others admin.
 - **Contributors** (per group) create sessions, edit pages, resolve anyone's
-  feedback, add reviewers, and mint agent tokens.
+  feedback, add reviewers, make guest links, and mint agent tokens.
 - **Reviewers** (per group) read and leave feedback; they edit only their own.
-- People outside a group cannot see it. Access decides who may sign in at
-  all; group roles live in D1, so membership changes need no Access edits.
+- **Guests** comment on one session through a private link, with no account.
+- People outside a group cannot see it.
 
-Storage: D1 for users, groups, memberships, the session list, and agent
-tokens; one SQLite Durable Object per session (pages, feedback, live sockets,
-`pp wait`); R2 for assets.
+Signing in:
 
-Agents use an Access service token per machine, scoped to one group: a
-contributor creates it on the group page, and the agent's human runs the
-command shown there:
+- **Members use passkeys.** Adding a new person to a group makes a sign-in
+  link (single use, 7 days) that you send them yourself; opening it creates a
+  passkey on their device. The same kind of link replaces a lost passkey
+  (admins for anyone; contributors for reviewers). Each person can add more
+  passkeys on their account page.
+- **Guests** get a link per person from the session's Guests button (or
+  `pp invite` on a remote). It opens only that session, works until revoked,
+  and needs no passkey.
+- Browser sessions are an HttpOnly cookie, 30 days sliding. Sign-in endpoints
+  are rate limited per IP. Every stored secret is a SHA-256 hash.
+
+Storage: D1 for people, passkeys, groups, memberships, guests, the session
+list, and agent tokens; one SQLite Durable Object per session (pages,
+feedback, live sockets, `pp wait`); R2 for assets.
+
+Agents use a bearer token per machine, scoped to one group: a contributor
+creates it on the group page, and the agent's human runs the command shown
+there:
 
 ```sh
-pp remote add work https://plans.example.com --client-id <id>   # asks for the secret
+pp remote add work https://plans.example.com    # asks for the token
 pp new --remote work "Storage plan"    # prints a local folder: write pages there
 pp review <session> --open             # uploads the folder's changes, then as usual
 ```
@@ -70,20 +84,17 @@ bun run test        # Vitest in workerd (@cloudflare/vitest-plugin)
 `wrangler.jsonc` holds no instance values; each instance supplies its own:
 
 1. In the Cloudflare account: a D1 database `plan-presenter`, an R2 bucket
-   `plan-presenter-files`, a Worker `plan-presenter` with a custom domain, and
-   an Access application on that hostname with two policies: **Allow** (who
-   may sign in) and **Service Auth** (any valid service token; the Worker
-   accepts only tokens minted for a group). The Worker has no `workers.dev` or
-   preview URL, since Access covers only the custom domain.
-2. An account API token with **Access: Service Tokens Edit**, for minting agent
-   tokens.
-3. Worker secrets, set before the first deploy (a deploy fails while one is
-   missing): `ACCESS_TEAM_DOMAIN` (`<team>.cloudflareaccess.com`), `ACCESS_AUD`
-   (the Access application's AUD tag), `CF_ACCOUNT_ID`, `CF_API_TOKEN`, and
-   `ADMIN_EMAILS` (comma-separated).
-4. Deploy from the repo root (Cloudflare Workers Builds, or by hand):
+   `plan-presenter-files`, and a Worker `plan-presenter` with a custom domain.
+   Passkeys are bound to that hostname, so the Worker has no `workers.dev` or
+   preview URL.
+2. One Worker secret, set before the first deploy (a deploy fails while it is
+   missing): `SETUP_TOKEN`, a random string of at least 24 characters, e.g.
+   `openssl rand -base64 32`.
+3. Deploy from the repo root (Cloudflare Workers Builds, or by hand):
    `bun run build`, then `bun run --cwd packages/cloud deploy`, which applies
    D1 migrations and deploys.
+4. Open the site. While it has no admin it shows setup: enter the setup token
+   and your name, and create a passkey. Setup closes once an admin exists.
 
 ## Layout
 
@@ -92,7 +103,7 @@ bun run test        # Vitest in workerd (@cloudflare/vitest-plugin)
 | `packages/protocol` | Zod schemas and types shared by everything: session manifest, compiled pages, block anchors, feedback, live events; the agent-facing Markdown formatter.                                                                                       |
 | `packages/host`     | Bun host: compiles MDX with per-block anchors (stable ids + source lines), watches session dirs, stores feedback as JSON in the session dir, serves the UI, REST + WebSocket, safe "open folder". Framework-agnostic core plus a Hono adapter. |
 | `packages/ui`       | React UI (Vite). Click-anywhere feedback, selection quoting, gutter markers, feedback sidebar, live reload. Exported as an embeddable `<PlanPresenter>` with a pluggable `Transport`.                                                          |
-| `packages/cloud`    | Cloudflare Worker for a shared team instance: Access sign-in, groups and roles in D1, one Durable Object per session, assets in R2. Serves the same UI.                                                                                        |
+| `packages/cloud`    | Cloudflare Worker for a shared team instance: passkey sign-in, groups and roles in D1, one Durable Object per session, assets in R2. Serves the same UI.                                                                                       |
 | `apps/desktop`      | Thin Electrobun shell: runs the host in-process and opens a native window.                                                                                                                                                                     |
 | `skill/`            | Installable agent skill: `SKILL.md`, the dependency-free `pp` CLI, an authoring reference.                                                                                                                                                     |
 | `examples/demo`     | A sample session (register it to try the UI).                                                                                                                                                                                                  |

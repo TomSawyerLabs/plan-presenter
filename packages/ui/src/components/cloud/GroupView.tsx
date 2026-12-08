@@ -2,23 +2,27 @@
  * One group on a cloud instance: its members and agent tokens.
  *
  * Everyone in the group sees the member list. Contributors add and remove
- * reviewers and mint agent tokens; admins also manage contributors and the
- * group itself.
+ * reviewers, hand out their sign-in links, and mint agent tokens; admins also
+ * manage contributors, admins, and the group itself.
  */
 
 import { useCallback, useEffect, useState } from "react";
 import type {
   AgentToken,
+  CloudMe,
   CreatedAgentToken,
   Group,
   GroupRole,
   Member,
+  Person,
+  SignInLink,
 } from "@plan-presenter/protocol";
 import type { CloudApi } from "../../transport.ts";
 import {
   ActionButton,
   Chips,
   ConfirmButton,
+  CopyButton,
   ErrorLine,
   LinkButton,
   TextInput,
@@ -27,10 +31,12 @@ import {
 
 export function GroupView({
   cloud,
+  me,
   groupId,
   onBack,
 }: {
   cloud: CloudApi;
+  me: Extract<CloudMe, { kind: "user" }>;
   groupId: string;
   onBack: () => void;
 }) {
@@ -76,6 +82,7 @@ export function GroupView({
         {members && (
           <Members
             cloud={cloud}
+            me={me}
             groupId={groupId}
             members={members}
             isAdmin={isAdmin}
@@ -150,6 +157,7 @@ function GroupDetails({
 
 function Members({
   cloud,
+  me,
   groupId,
   members,
   isAdmin,
@@ -157,21 +165,49 @@ function Members({
   onChanged,
 }: {
   cloud: CloudApi;
+  me: Extract<CloudMe, { kind: "user" }>;
   groupId: string;
   members: Member[];
   isAdmin: boolean;
   manages: boolean;
   onChanged: () => void;
 }) {
-  const [email, setEmail] = useState("");
+  const [people, setPeople] = useState<Person[] | null>(null);
+  const [peopleError, setPeopleError] = useState<string | null>(null);
+  const [name, setName] = useState("");
   const [role, setRole] = useState<GroupRole>("reviewer");
+  const [link, setLink] = useState<{ name: string; link: SignInLink } | null>(null);
+  const [addExisting, setAddExisting] = useState(false);
   const action = useAction();
+
+  const loadPeople = useCallback(async () => {
+    if (!manages) return;
+    try {
+      setPeople(await cloud.listPeople());
+    } catch (err) {
+      setPeopleError(err instanceof Error ? err.message : String(err));
+    }
+  }, [cloud, manages]);
+  useEffect(() => {
+    // Network fetch; state is set after the await, not synchronously.
+    // oxlint-disable-next-line react/set-state-in-effect
+    void loadPeople();
+  }, [loadPeople]);
+
+  const changed = async () => {
+    onChanged();
+    await loadPeople();
+  };
   const add = () =>
     action.run(async () => {
-      await cloud.putMember(groupId, email.trim(), role);
-      setEmail("");
-      onChanged();
+      const added = await cloud.addPerson(groupId, name.trim(), role);
+      setLink({ name: added.member.name, link: added.link });
+      setName("");
+      await changed();
     });
+  const adminIds = new Set(people?.filter((p) => p.isAdmin).map((p) => p.id));
+  const memberIds = new Set(members.map((m) => m.userId));
+  const others = people?.filter((p) => !memberIds.has(p.id)) ?? [];
   // Contributors manage reviewers; only admins touch contributors.
   const mayEdit = (m: Member) => isAdmin || (manages && m.role === "reviewer");
 
@@ -182,43 +218,64 @@ function Members({
       <ul className="pp-plain-list">
         {members.map((m) => (
           <li key={m.userId} className="pp-row pp-wrap">
-            <span>
-              {m.name ? (
-                <>
-                  {m.name} <span className="pp-muted">{m.email}</span>
-                </>
-              ) : (
-                m.email
-              )}
-            </span>
+            <span>{m.name}</span>
             <span className={`pp-tag ${m.role === "contributor" ? "pp-tag-ok" : ""}`}>
               {m.role}
             </span>
-            {!m.lastSeenAt && <span className="pp-muted pp-small">has not signed in yet</span>}
+            {adminIds.has(m.userId) && <span className="pp-tag">admin</span>}
+            {!m.hasPasskey && <span className="pp-muted pp-small">no passkey yet</span>}
             <span className="pp-spacer" />
+            {mayEdit(m) && m.userId !== me.id && (
+              <LinkButton
+                onPress={() =>
+                  action.run(async () =>
+                    setLink({ name: m.name, link: await cloud.newSignInLink(m.userId) }),
+                  )
+                }
+              >
+                New sign-in link
+              </LinkButton>
+            )}
             {isAdmin && (
               <LinkButton
                 onPress={() =>
                   action.run(async () => {
                     await cloud.putMember(
                       groupId,
-                      m.email,
+                      m.userId,
                       m.role === "contributor" ? "reviewer" : "contributor",
                     );
-                    onChanged();
+                    await changed();
                   })
                 }
               >
                 {m.role === "contributor" ? "Make reviewer" : "Make contributor"}
               </LinkButton>
             )}
-            {mayEdit(m) && (
+            {isAdmin && m.userId !== me.id && (
               <ConfirmButton
-                confirm={`Remove ${m.email}?`}
+                confirm={
+                  adminIds.has(m.userId)
+                    ? `Remove ${m.name}'s admin rights?`
+                    : `Make ${m.name} an admin of the whole instance?`
+                }
                 onConfirm={() =>
                   action.run(async () => {
-                    await cloud.removeMember(groupId, m.email);
-                    onChanged();
+                    await cloud.setAdmin(m.userId, !adminIds.has(m.userId));
+                    await changed();
+                  })
+                }
+              >
+                {adminIds.has(m.userId) ? "Remove admin" : "Make admin"}
+              </ConfirmButton>
+            )}
+            {mayEdit(m) && (
+              <ConfirmButton
+                confirm={`Remove ${m.name} from this group?`}
+                onConfirm={() =>
+                  action.run(async () => {
+                    await cloud.removeMember(groupId, m.userId);
+                    await changed();
                   })
                 }
               >
@@ -228,14 +285,15 @@ function Members({
           </li>
         ))}
       </ul>
+      {link && <LinkSecret {...link} onDone={() => setLink(null)} />}
       {manages && (
         <div className="pp-row pp-wrap pp-add-member">
           <TextInput
-            label="Add by email"
-            type="email"
-            value={email}
-            onChange={setEmail}
-            placeholder="name@example.com"
+            label="Add a new person"
+            value={name}
+            onChange={setName}
+            placeholder="Their name"
+            maxLength={80}
             onSubmit={add}
           />
           <Chips
@@ -247,20 +305,97 @@ function Members({
               { id: "contributor", label: "Contributor", disabled: !isAdmin },
             ]}
           />
-          <ActionButton primary disabled={action.busy || !email.includes("@")} onPress={add}>
+          <ActionButton primary disabled={action.busy || !name.trim()} onPress={add}>
             Add
           </ActionButton>
         </div>
       )}
+      {manages && others.length > 0 && !addExisting && (
+        <div>
+          <LinkButton onPress={() => setAddExisting(true)}>
+            Add someone already on this instance
+          </LinkButton>
+        </div>
+      )}
+      {manages && addExisting && (
+        <ul className="pp-plain-list">
+          {others.map((p) => (
+            <li key={p.id} className="pp-row pp-wrap">
+              <span>{p.name}</span>
+              <span className="pp-spacer" />
+              <LinkButton
+                onPress={() =>
+                  action.run(async () => {
+                    await cloud.putMember(groupId, p.id, "reviewer");
+                    await changed();
+                  })
+                }
+              >
+                Add as reviewer
+              </LinkButton>
+              {isAdmin && (
+                <LinkButton
+                  onPress={() =>
+                    action.run(async () => {
+                      await cloud.putMember(groupId, p.id, "contributor");
+                      await changed();
+                    })
+                  }
+                >
+                  Add as contributor
+                </LinkButton>
+              )}
+            </li>
+          ))}
+          <li>
+            <LinkButton onPress={() => setAddExisting(false)}>Done</LinkButton>
+          </li>
+        </ul>
+      )}
       {manages && !isAdmin && <p className="pp-muted pp-small">Only admins add contributors.</p>}
       <p className="pp-muted pp-small">
-        People also need to be allowed to sign in to this site (Cloudflare Access). Reviewers read
-        and leave feedback; contributors also manage sessions, resolve anyone's feedback, add
-        reviewers, and create agent tokens.
+        A new person gets a sign-in link: send it to them yourself. Opening it lets them create a
+        passkey, and it works once. Reviewers read and leave feedback; contributors also manage
+        sessions, resolve anyone's feedback, add reviewers, and create agent tokens.
       </p>
-      <ErrorLine error={action.error} />
+      <ErrorLine error={action.error ?? peopleError} />
     </section>
   );
+}
+
+/** A sign-in link, shown once, for the person to open on their device. */
+function LinkSecret({
+  name,
+  link,
+  onDone,
+}: {
+  name: string;
+  link: SignInLink;
+  onDone: () => void;
+}) {
+  return (
+    <div className="pp-banner pp-secret" role="status">
+      <strong>Sign-in link for {name}: copy it now, it is not shown again.</strong>
+      <p className="pp-small">
+        Send it to them privately. It works once, until {localTime(link.expiresAt)}. Anyone who
+        opens it first can sign in as {name}.
+      </p>
+      <pre className="pp-code-block">{link.url}</pre>
+      <div className="pp-row pp-wrap">
+        <CopyButton label="Copy link" text={link.url} />
+        <span className="pp-spacer" />
+        <LinkButton onPress={onDone}>Done</LinkButton>
+      </div>
+    </div>
+  );
+}
+
+function localTime(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZoneName: "short",
+  });
 }
 
 function Tokens({
@@ -289,15 +424,17 @@ function Tokens({
       <h2 className="pp-section-title">Agent tokens</h2>
       <p className="pp-muted pp-small">
         One token per agent machine. An agent with this group's token can create sessions here,
-        write pages, and receive feedback.
+        write pages, invite guests, and receive feedback.
       </p>
       <ul className="pp-plain-list">
         {tokens.map((t) => (
           <li key={t.id} className="pp-row pp-wrap">
             <strong>{t.name}</strong>
-            <code className="pp-small">{t.clientId}</code>
             <span className="pp-muted pp-small">
               by {t.createdBy}, {new Date(t.createdAt).toLocaleDateString()}
+              {t.lastUsedAt
+                ? `; last used ${new Date(t.lastUsedAt).toLocaleDateString()}`
+                : "; never used"}
             </span>
             <span className="pp-spacer" />
             <ConfirmButton
@@ -333,41 +470,23 @@ function Tokens({
   );
 }
 
-/** The one time a token's secret is visible, with the command that uses it. */
+/** The one time a token is visible, with the command that uses it. */
 function NewTokenSecret({ token, onDone }: { token: CreatedAgentToken; onDone: () => void }) {
-  const command = `pp remote add <name> ${location.origin} --client-id ${token.clientId}`;
+  const command = `pp remote add <name> ${location.origin}`;
   return (
     <div className="pp-banner pp-secret" role="status">
-      <strong>Copy the secret now: it is not shown again.</strong>
+      <strong>Copy the token now: it is not shown again.</strong>
       <p className="pp-small">
         On the agent's machine, run this (pick any short name for this instance); it asks for the
-        secret and stores it in your user config, out of shell history:
+        token and stores it in your user config, out of shell history:
       </p>
       <pre className="pp-code-block">{command}</pre>
       <div className="pp-row pp-wrap">
         <CopyButton label="Copy command" text={command} />
-        <CopyButton label="Copy secret" text={token.clientSecret} />
+        <CopyButton label="Copy token" text={token.token} />
         <span className="pp-spacer" />
         <LinkButton onPress={onDone}>Done</LinkButton>
       </div>
     </div>
-  );
-}
-
-function CopyButton({ label, text }: { label: string; text: string }) {
-  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
-  return (
-    <ActionButton
-      onPress={async () => {
-        try {
-          await navigator.clipboard.writeText(text);
-          setState("copied");
-        } catch {
-          setState("failed");
-        }
-      }}
-    >
-      {state === "copied" ? "Copied" : state === "failed" ? "Could not copy" : label}
-    </ActionButton>
   );
 }

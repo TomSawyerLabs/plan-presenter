@@ -17,6 +17,7 @@
     "@mdx-js/mdx": "^3.1.1",
     "@mdx-js/react": "^3.1.1",
     "@plan-presenter/protocol": "workspace:*",
+    "@simplewebauthn/browser": "14.0.0",
     "mermaid": "^11.17.0",
     "react": "^19.2.0",
     "react-aria-components": "^1.23.0",

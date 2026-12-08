@@ -1,6 +1,6 @@
 // The pp CLI against a cloud instance ("remote"): a fake instance stands in
-// for the Worker, checking the Access service-token headers and recording
-// what the CLI uploads.
+// for the Worker, checking the agent token and recording what the CLI
+// uploads.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
@@ -8,8 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const PP = resolve(import.meta.dir, "../scripts/pp.ts");
-const CLIENT_ID = "client-1.access";
-const SECRET = "secret-1";
+const TOKEN = "pp_agent-token-1";
 
 interface Call {
   method: string;
@@ -51,14 +50,17 @@ beforeAll(() => {
       calls.push({ method: req.method, path: url.pathname, query: url.searchParams, body });
       if (url.pathname === "/api/health")
         return Response.json({ ok: true, version: "9.9.9", mode: "cloud" });
-      // Access: a wrong or missing service token is sent to sign in.
-      if (
-        req.headers.get("cf-access-client-id") !== CLIENT_ID ||
-        req.headers.get("cf-access-client-secret") !== SECRET
-      )
-        return Response.redirect("https://team.cloudflareaccess.com/cdn-cgi/access/login", 302);
+      if (req.headers.get("authorization") !== `Bearer ${TOKEN}`)
+        return Response.json({ error: "Sign in first." }, { status: 401 });
       if (url.pathname === "/api/me")
         return Response.json({ kind: "agent", tokenId: "st-1", name: "laptop", groupId: "team" });
+      if (url.pathname.endsWith("/guests") && req.method === "POST") {
+        const { name } = JSON.parse(body) as { name: string };
+        return Response.json(
+          { id: "g-1", name, createdAt: "", lastSeenAt: null, url: `${url.origin}/#/guest/abc` },
+          { status: 201 },
+        );
+      }
       if (url.pathname.endsWith("/feedback"))
         return url.searchParams.get("format") === "md"
           ? new Response("(no feedback)")
@@ -112,17 +114,17 @@ const base = () => `http://127.0.0.1:${server.port}`;
 describe("pp against a remote", () => {
   let mirror: string;
 
-  test("remote add checks the token before saving it, and keeps the secret out of config.json", async () => {
-    const bad = await pp(["remote", "add", "work", base(), "--client-id", CLIENT_ID], "wrong\n");
+  test("remote add checks the token before saving it, and keeps it out of config.json", async () => {
+    const bad = await pp(["remote", "add", "work", base()], "wrong\n");
     expect(bad.code).not.toBe(0);
     expect(bad.err).toContain("refused the agent token");
     expect(existsSync(join(home, "config.json"))).toBe(false);
 
-    const ok = await pp(["remote", "add", "work", base(), "--client-id", CLIENT_ID], `${SECRET}\n`);
+    const ok = await pp(["remote", "add", "work", base()], `${TOKEN}\n`);
     expect(ok.err).toBe("");
     expect(ok.out).toContain('agent token "laptop" for group team');
-    expect(readFileSync(join(home, "config.json"), "utf8")).not.toContain(SECRET);
-    expect(readFileSync(join(home, "credentials.json"), "utf8")).toContain(SECRET);
+    expect(readFileSync(join(home, "config.json"), "utf8")).not.toContain(TOKEN);
+    expect(readFileSync(join(home, "credentials.json"), "utf8")).toContain(TOKEN);
 
     const t = await pp(["remote", "test", "work"]);
     expect(t.out).toContain("version 9.9.9");
@@ -182,9 +184,15 @@ describe("pp against a remote", () => {
     expect(q.get("dir")).toBe(mirror);
   });
 
-  test("invite points at group membership instead of minting links", async () => {
+  test("invite makes a guest link per named person", async () => {
     const r = await pp(["invite", "s-remote1", "Ann"]);
-    expect(r.code).not.toBe(0);
-    expect(r.err).toContain(`${base()}/#/g/team/manage`);
+    expect(r.err).toBe("");
+    expect(r.out).toContain(`g-1  Ann  ${base()}/#/guest/abc`);
+    const post = calls.findLast((c) => c.path.endsWith("/guests"))!;
+    expect(JSON.parse(post.body)).toEqual({ name: "Ann" });
+
+    const unnamed = await pp(["invite", "s-remote1"]);
+    expect(unnamed.code).not.toBe(0);
+    expect(unnamed.err).toContain("name each guest");
   });
 });

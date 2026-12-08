@@ -62,7 +62,7 @@ export function TextInput({
   value: string;
   onChange: (v: string) => void;
   placeholder?: string;
-  type?: "text" | "email";
+  type?: "text" | "password";
   autoFocus?: boolean;
   maxLength?: number;
   wide?: boolean;
@@ -182,4 +182,23 @@ export function ErrorLine({ error }: { error: string | null }) {
       {error}
     </div>
   ) : null;
+}
+
+/** Copies text, and says whether it worked. */
+export function CopyButton({ label, text }: { label: string; text: string }) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  return (
+    <ActionButton
+      onPress={async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+          setState("copied");
+        } catch {
+          setState("failed");
+        }
+      }}
+    >
+      {state === "copied" ? "Copied" : state === "failed" ? "Could not copy" : label}
+    </ActionButton>
+  );
 }

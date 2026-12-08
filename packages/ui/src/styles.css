@@ -1154,3 +1154,14 @@ textarea {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.pp-popover {
+  max-width: min(32rem, calc(100vw - 32px));
+}
+.pp-guests {
+  outline: none;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
+}
+.pp-auth {
+  max-width: 32rem;
+  margin: 0 auto;
+}

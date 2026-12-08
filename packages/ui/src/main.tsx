@@ -2,7 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { Health } from "@plan-presenter/protocol";
 import { App } from "./App.tsx";
-import { CloudTransport, HttpTransport, SIGNED_OUT, type Transport } from "./transport.ts";
+import { CloudTransport, HttpTransport, type Transport } from "./transport.ts";
 import "./styles.css";
 
 // `?host=http://other-machine:27411` points the UI at a remote host.
@@ -14,8 +14,7 @@ const root = createRoot(document.getElementById("root")!);
 
 /** Ask the host what it is: a local Bun host, or a cloud instance. */
 async function connect(): Promise<Transport> {
-  const res = await fetch(`${baseUrl}/api/health`, { cache: "no-store", redirect: "manual" });
-  if (res.type === "opaqueredirect") throw new Error(SIGNED_OUT);
+  const res = await fetch(`${baseUrl}/api/health`, { cache: "no-store" });
   if (!res.ok) throw new Error(`the host answered ${res.status} ${res.statusText}`);
   const health = Health.parse(await res.json());
   return health.mode === "cloud"

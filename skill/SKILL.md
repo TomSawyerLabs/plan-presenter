@@ -71,17 +71,16 @@ So when you are ready for feedback, be in `pp wait`.
 
 ## On a cloud instance (shared with a team)
 
-A cloud instance is a shared site (behind Cloudflare Access sign-in) where
-sessions belong to groups. Teammates sign in, read, and leave feedback; there
-is no local host and no invite links. Use one when the human asks for the
-session to be shared with their team, or `$PP remote` lists one for the
-project.
+A cloud instance is a shared site where sessions belong to groups.
+Teammates sign in with passkeys, read, and leave feedback; there is no local
+host. Use one when the human asks for the session to be shared with their
+team, or `$PP remote` lists one for the project.
 
 - **Setup, once per machine, by the human**: a contributor makes an agent
   token on the group's page (Members and agent tokens), then runs the command
-  shown there, `pp remote add <name> <url> --client-id <id>`, which asks for
-  the secret and checks it. `$PP remote` lists remotes, `$PP remote test
-<name>` checks one. Never ask the human to paste the secret into chat.
+  shown there, `pp remote add <name> <url>`, which asks for the token and
+  checks it. `$PP remote` lists remotes, `$PP remote test <name>` checks one.
+  Never ask the human to paste the token into chat.
 - **Create** with `$PP new --remote <name> "Title"` (`--group G` only if the
   token's group is not the one you want; a token works only in its own group).
   It prints a **local folder**: write `pages/NN-name.mdx` and `assets/` there
@@ -90,9 +89,11 @@ project.
   session's remote by itself. `review`, `wait`, and `errors` upload the
   folder's changes first; `$PP push <id>` does it on demand. Feedback paths
   point into the local folder.
-- **People**: `pp invite` does not apply. Send the human the session URL;
-  whoever should review it must be a member of the group (a contributor adds
-  them on the group page). `$PP reviewers <id>` shows who has opened it.
+- **People**: group members sign in themselves; send the human the session
+  URL (a contributor adds members on the group page). For someone outside
+  the group, `$PP invite <id> "Name" ...` makes a guest link per person that
+  opens only this session; each link is printed once. `$PP reviewers <id>`
+  shows who has opened it, and the guest links.
 - Folder links render as copyable paths there, since reviewers are on other
   machines.
 
@@ -220,7 +221,7 @@ pp auto-update [on|off|status]           background self-update (release install
 pp invite <session> [name ...] [--count N]   mint private review links, one per person
 pp reviewers <session> [--json]          list invited reviewers: name, done?, link
 
-pp remote [ls] | add <name> <url> --client-id <id> | rm <name> | test <name>
+pp remote [ls] | add <name> <url> | rm <name> | test <name>
 pp new --remote <name> "<title>" [--group G] [--dir DIR]   session on a cloud instance
 pp push <session>                        upload the local folder's changes to its remote
 pp sessions --remote <name> [--group G]  a remote's sessions

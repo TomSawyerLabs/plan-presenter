@@ -3,27 +3,37 @@
  *
  * `HttpTransport` talks to the standalone Bun host over fetch + WebSocket.
  * `CloudTransport` talks to a Cloudflare instance (same REST API, plus
- * groups, members and agent tokens; one socket per open session; sign-in by
- * Cloudflare Access). An embedder (e.g. t3code) can implement `Transport`
+ * passkey sign-in, guest links, groups, members and agent tokens; one socket
+ * per open session). An embedder (e.g. t3code) can implement `Transport`
  * over its own RPC and pass it to `<PlanPresenter transport={...} />`.
  */
 
 import type {
+  AddedPerson,
   AgentToken,
+  AuthStatus,
+  Ceremony,
   CloudMe,
   CompiledPage,
   CreateFeedback,
   CreateGroup,
   CreatedAgentToken,
+  CreatedGuest,
+  EnrollCeremony,
   Feedback,
   Group,
   GroupRole,
+  Guest,
+  GuestSignedIn,
   LiveEvent,
   Member,
+  Passkey,
+  Person,
   ReviewerMe,
   ReviewerPublic,
   SessionSummary,
   ReportRenderError,
+  SignInLink,
   UpdateFeedback,
   UpdateGroup,
   UpdateSession,
@@ -69,21 +79,53 @@ export interface Transport {
   onStatus(listener: (connected: boolean) => void): () => void;
 }
 
-/** Groups, people and agent tokens on a cloud instance. */
+/** WebAuthn JSON passed between the server and `@simplewebauthn/browser`. */
+export type WebAuthnJSON = Record<string, unknown>;
+
+/** Sign-in, people, groups, guest links, and agent tokens on a cloud instance. */
 export interface CloudApi {
+  authStatus(): Promise<AuthStatus>;
+  setupOptions(token: string, name: string): Promise<Ceremony>;
+  setupVerify(challengeId: string, response: WebAuthnJSON, label?: string): Promise<void>;
+  enrollOptions(token: string): Promise<EnrollCeremony>;
+  enrollVerify(
+    token: string,
+    challengeId: string,
+    response: WebAuthnJSON,
+    label?: string,
+  ): Promise<void>;
+  signInOptions(): Promise<Ceremony>;
+  signInVerify(challengeId: string, response: WebAuthnJSON): Promise<void>;
+  signOut(): Promise<void>;
+  openGuestLink(token: string): Promise<GuestSignedIn>;
+  /** Called whenever a request finds the browser signed out. */
+  onSignedOut(listener: () => void): () => void;
+
   whoami(): Promise<CloudMe>;
   setMyName(name: string): Promise<void>;
+  listPasskeys(): Promise<Passkey[]>;
+  addPasskeyOptions(): Promise<Ceremony>;
+  addPasskey(challengeId: string, response: WebAuthnJSON, label?: string): Promise<Passkey[]>;
+  removePasskey(id: string): Promise<void>;
+
+  listPeople(): Promise<Person[]>;
+  setAdmin(userId: string, isAdmin: boolean): Promise<void>;
+  newSignInLink(userId: string): Promise<SignInLink>;
   listGroups(): Promise<Group[]>;
   createGroup(input: CreateGroup): Promise<void>;
   updateGroup(id: string, patch: UpdateGroup): Promise<void>;
   deleteGroup(id: string): Promise<void>;
   listMembers(groupId: string): Promise<Member[]>;
-  putMember(groupId: string, email: string, role: GroupRole): Promise<void>;
-  removeMember(groupId: string, email: string): Promise<void>;
+  addPerson(groupId: string, name: string, role: GroupRole): Promise<AddedPerson>;
+  putMember(groupId: string, userId: string, role: GroupRole): Promise<void>;
+  removeMember(groupId: string, userId: string): Promise<void>;
   listTokens(groupId: string): Promise<AgentToken[]>;
   createToken(groupId: string, name: string): Promise<CreatedAgentToken>;
   revokeToken(groupId: string, tokenId: string): Promise<void>;
   listSessions(groupId?: string): Promise<SessionSummary[]>;
+  listGuests(sessionId: string): Promise<Guest[]>;
+  createGuest(sessionId: string, name: string): Promise<CreatedGuest>;
+  revokeGuest(sessionId: string, guestId: string): Promise<void>;
 }
 
 /** Health poll cadence while connected, and how long a poll may take. */
@@ -100,9 +142,8 @@ export class TransportError extends Error {
   }
 }
 
-/** Shown when Cloudflare Access wants the person to sign in again. */
-export const SIGNED_OUT =
-  "Your sign-in has expired. Reload the page to sign in again; nothing you typed here is lost until you do.";
+/** Shown when a cloud instance finds the browser signed out. */
+export const SIGNED_OUT = "You're signed out. Sign in again to continue.";
 
 export interface HttpTransportOptions {
   /** e.g. "" (same origin) or "http://192.168.1.10:27411". */
@@ -145,8 +186,6 @@ export class HttpTransport implements Transport {
     try {
       res = await fetch(`${this.base}${path}`, {
         ...init,
-        // A sign-in redirect must not be followed into a cross-origin login page.
-        redirect: "manual",
         headers: {
           "content-type": "application/json",
           ...(this.reviewerToken && { "x-pp-reviewer": this.reviewerToken }),
@@ -159,8 +198,10 @@ export class HttpTransport implements Transport {
       this.setConnected(false);
       throw new TransportError(`the host cannot be reached (${(err as Error).message})`, 0);
     }
-    if (res.type === "opaqueredirect" || res.status === 401)
+    if (res.status === 401) {
+      this.signedOut(path);
       throw new TransportError(SIGNED_OUT, 401);
+    }
     if (!res.ok) {
       let msg = `${res.status} ${res.statusText}`;
       try {
@@ -173,6 +214,9 @@ export class HttpTransport implements Transport {
     }
     return (await res.json()) as T;
   }
+
+  /** A request found the browser signed out (cloud: show the sign-in screen). */
+  protected signedOut(_path: string): void {}
 
   listSessions() {
     return this.req<SessionSummary[]>("/api/sessions");
@@ -326,7 +370,6 @@ export class HttpTransport implements Transport {
       const res = await fetch(`${this.base}/api/health`, {
         signal: AbortSignal.timeout(HEARTBEAT_TIMEOUT_MS),
         cache: "no-store",
-        redirect: "manual",
       });
       if (!res.ok) throw new Error(String(res.status));
       return true;
@@ -379,13 +422,15 @@ export class HttpTransport implements Transport {
 }
 
 /**
- * A Cloudflare instance. Same session API; Access signs the browser in (its
- * cookie rides along on same-origin requests and sockets), so there are no
- * invite tokens. Live events come per session.
+ * A Cloudflare instance. Same session API; the browser signs in with a
+ * passkey or a guest link, and the session cookie rides along on same-origin
+ * requests and sockets, so there are no invite tokens. Live events come per
+ * session.
  */
 export class CloudTransport extends HttpTransport implements CloudApi {
   override readonly mode = "cloud" as const;
   readonly cloud: CloudApi = this;
+  private signedOutListeners = new Set<() => void>();
 
   constructor(opts: Omit<HttpTransportOptions, "reviewerToken"> = {}) {
     super(opts);
@@ -395,11 +440,22 @@ export class CloudTransport extends HttpTransport implements CloudApi {
     return sessionId ? `/ws?session=${enc(sessionId)}` : null;
   }
 
+  protected override signedOut(path: string): void {
+    // The sign-in calls answer 401 for a bad passkey; that is not "signed out".
+    if (path.startsWith("/api/auth/")) return;
+    for (const l of this.signedOutListeners) l();
+  }
+
+  onSignedOut(listener: () => void) {
+    this.signedOutListeners.add(listener);
+    return () => void this.signedOutListeners.delete(listener);
+  }
+
   override async me(id: string): Promise<ReviewerMe | null> {
     return this.req<ReviewerMe>(`/api/sessions/${enc(id)}/reviewers/me`);
   }
 
-  /** Your name is yours, across sessions: it lives on your account. */
+  /** Your name is yours, across sessions: it lives on your account (or guest link). */
   override async renameReviewer(id: string, _reviewerId: string, name: string) {
     await this.setMyName(name);
     const me = await this.me(id);
@@ -407,17 +463,79 @@ export class CloudTransport extends HttpTransport implements CloudApi {
     return me;
   }
 
+  private post<T>(path: string, body: unknown = {}) {
+    return this.req<T>(path, { method: "POST", body: JSON.stringify(body) });
+  }
+
+  // ------------------------------------------------------------ sign-in
+  authStatus() {
+    return this.req<AuthStatus>("/api/auth/status");
+  }
+  setupOptions(token: string, name: string) {
+    return this.post<Ceremony>("/api/auth/setup/options", { token, name });
+  }
+  async setupVerify(challengeId: string, response: WebAuthnJSON, label?: string) {
+    await this.post("/api/auth/setup/verify", { challengeId, response, label });
+  }
+  enrollOptions(token: string) {
+    return this.post<EnrollCeremony>("/api/auth/enroll/options", { token });
+  }
+  async enrollVerify(token: string, challengeId: string, response: WebAuthnJSON, label?: string) {
+    await this.post("/api/auth/enroll/verify", { token, challengeId, response, label });
+  }
+  signInOptions() {
+    return this.post<Ceremony>("/api/auth/sign-in/options");
+  }
+  async signInVerify(challengeId: string, response: WebAuthnJSON) {
+    await this.post("/api/auth/sign-in/verify", { challengeId, response });
+  }
+  async signOut() {
+    await this.post("/api/auth/sign-out");
+  }
+  openGuestLink(token: string) {
+    return this.post<GuestSignedIn>("/api/auth/guest", { token });
+  }
+
+  // ----------------------------------------------------------------- me
   whoami() {
     return this.req<CloudMe>("/api/me");
   }
   async setMyName(name: string) {
     await this.req("/api/me", { method: "PATCH", body: JSON.stringify({ name }) });
   }
+  listPasskeys() {
+    return this.req<Passkey[]>("/api/me/passkeys");
+  }
+  addPasskeyOptions() {
+    return this.post<Ceremony>("/api/me/passkeys/options");
+  }
+  addPasskey(challengeId: string, response: WebAuthnJSON, label?: string) {
+    return this.post<Passkey[]>("/api/me/passkeys", { challengeId, response, label });
+  }
+  async removePasskey(id: string) {
+    await this.req(`/api/me/passkeys/${enc(id)}`, { method: "DELETE" });
+  }
+
+  // ------------------------------------------------------------- people
+  listPeople() {
+    return this.req<Person[]>("/api/people");
+  }
+  async setAdmin(userId: string, isAdmin: boolean) {
+    await this.req(`/api/people/${enc(userId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ isAdmin }),
+    });
+  }
+  newSignInLink(userId: string) {
+    return this.post<SignInLink>(`/api/people/${enc(userId)}/sign-in-links`);
+  }
+
+  // ------------------------------------------------------------- groups
   listGroups() {
     return this.req<Group[]>("/api/groups");
   }
   async createGroup(input: CreateGroup) {
-    await this.req("/api/groups", { method: "POST", body: JSON.stringify(input) });
+    await this.post("/api/groups", input);
   }
   async updateGroup(id: string, patch: UpdateGroup) {
     await this.req(`/api/groups/${enc(id)}`, { method: "PATCH", body: JSON.stringify(patch) });
@@ -428,29 +546,42 @@ export class CloudTransport extends HttpTransport implements CloudApi {
   listMembers(groupId: string) {
     return this.req<Member[]>(`/api/groups/${enc(groupId)}/members`);
   }
-  async putMember(groupId: string, email: string, role: GroupRole) {
-    await this.req(`/api/groups/${enc(groupId)}/members/${enc(email)}`, {
+  addPerson(groupId: string, name: string, role: GroupRole) {
+    return this.post<AddedPerson>(`/api/groups/${enc(groupId)}/members`, { name, role });
+  }
+  async putMember(groupId: string, userId: string, role: GroupRole) {
+    await this.req(`/api/groups/${enc(groupId)}/members/${enc(userId)}`, {
       method: "PUT",
       body: JSON.stringify({ role }),
     });
   }
-  async removeMember(groupId: string, email: string) {
-    await this.req(`/api/groups/${enc(groupId)}/members/${enc(email)}`, { method: "DELETE" });
+  async removeMember(groupId: string, userId: string) {
+    await this.req(`/api/groups/${enc(groupId)}/members/${enc(userId)}`, { method: "DELETE" });
   }
   listTokens(groupId: string) {
     return this.req<AgentToken[]>(`/api/groups/${enc(groupId)}/tokens`);
   }
   createToken(groupId: string, name: string) {
-    return this.req<CreatedAgentToken>(`/api/groups/${enc(groupId)}/tokens`, {
-      method: "POST",
-      body: JSON.stringify({ name }),
-    });
+    return this.post<CreatedAgentToken>(`/api/groups/${enc(groupId)}/tokens`, { name });
   }
   async revokeToken(groupId: string, tokenId: string) {
     await this.req(`/api/groups/${enc(groupId)}/tokens/${enc(tokenId)}`, { method: "DELETE" });
   }
+
+  // ----------------------------------------------------------- sessions
   override listSessions(groupId?: string) {
     return this.req<SessionSummary[]>(`/api/sessions${groupId ? `?group=${enc(groupId)}` : ""}`);
+  }
+  listGuests(sessionId: string) {
+    return this.req<Guest[]>(`/api/sessions/${enc(sessionId)}/guests`);
+  }
+  createGuest(sessionId: string, name: string) {
+    return this.post<CreatedGuest>(`/api/sessions/${enc(sessionId)}/guests`, { name });
+  }
+  async revokeGuest(sessionId: string, guestId: string) {
+    await this.req(`/api/sessions/${enc(sessionId)}/guests/${enc(guestId)}`, {
+      method: "DELETE",
+    });
   }
 }
 

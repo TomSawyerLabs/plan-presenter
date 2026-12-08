@@ -3,7 +3,7 @@
  * component an embedder mounts (via <PlanPresenter>) to show one session.
  */
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import type {
   Feedback,
   ReviewerRef,
@@ -24,9 +24,11 @@ const STATUS_LABEL: Record<SessionStatus, string> = {
 
 export interface SessionViewProps {
   onBack?: () => void;
+  /** Extra controls in the header, before the live indicator. */
+  headerExtra?: ReactNode;
 }
 
-export function SessionView({ onBack }: SessionViewProps) {
+export function SessionView({ onBack, headerExtra }: SessionViewProps) {
   const {
     session,
     connected,
@@ -97,6 +99,7 @@ export function SessionView({ onBack }: SessionViewProps) {
           </button>
         )}
         <span className="pp-spacer" />
+        {headerExtra}
         <span className={`pp-pill ${connected ? "pp-pill-ok" : "pp-pill-warn"}`}>
           {connected ? "live" : "reconnecting…"}
         </span>

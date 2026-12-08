@@ -19,8 +19,8 @@ host keeps working unchanged for solo use.
 
 - Runtime: a Cloudflare Worker (not a tunnelled Bun host).
 - ~~Authentication: Cloudflare Access~~, superseded 2026-12-08 by our own auth
-  (below). Access stays in front only until our own auth works on the real
-  hostname.
+  (below). The Access app is already removed (ops `eef13724`): "remove it
+  now", no deploy behind Access first.
 - Hostname: `plans.isozilla.com`.
 - (2026-12-08) Design below approved, including all four former open
   questions: roles Admin / Contributor / Reviewer (Viewer later if needed);
@@ -40,8 +40,10 @@ host keeps working unchanged for solo use.
   (members) sign in with passkeys; guest commenters need no passkey, a private
   per-commenter URL is enough. Invited only: nobody can sign up. No email
   sending.
+- (2026-12-08) Guest links are one session each (the recommended option; the
+  question went unanswered, so say so when reporting).
 
-## Design: our own auth (proposed 2026-12-08, awaiting approval)
+## Design: our own auth (2026-12-08, built)
 
 Replaces "Authentication vs. authorization" and "Agent tokens" below.
 
@@ -76,9 +78,8 @@ Replaces "Authentication vs. authorization" and "Agent tokens" below.
   sign-in, and link exchange.
 - **Secrets**: only `SETUP_TOKEN`. The WebAuthn relying party is the request's
   hostname, which can only be the custom domain (no `workers.dev`).
-- **Cut-over**: deploy behind Access first (two sign-ins while testing), verify
-  on `plans.isozilla.com`, then tombstone the Access app in ops and delete the
-  Access API token made on 2026-12-08.
+- **Cut-over**: done up front. The Access app is gone; the Access API token
+  made on 2026-12-08 is no longer needed (the human deletes it).
 
 ## Design
 
@@ -207,36 +208,41 @@ Replaces "Authentication vs. authorization" and "Agent tokens" below.
        `wrangler dev`.
 8. [x] CLI: remotes, `pp new --remote [--group]`, mirror push, service-token
        auth; SKILL.md (`skill/test/remote.test.ts`, 7 tests).
-9. [ ] Deploy (paused at 4 for the auth change), one approved change at a time:
-   1. [x] `wrangler.jsonc`: secrets only, no `workers.dev` or preview URLs,
-          D1 bound by name; `deploy` script applies D1 migrations.
-   2. [x] ops: support `any_valid_service_token` in Access policy includes.
-   3. [x] ops: `plans.isozilla.com` entry (D1, R2, provisioned Worker, custom
-          domain, Access app with Allow + Service Auth). Dry-run, approval, push.
-   4. [x] Human: account API token with Access: Service Tokens Edit.
-   5. [ ] Human: the five Worker secrets (AUD from the new Access app).
-   6. [ ] Human: connect Workers Builds (root: repo root; build `bun run
+9. [x] Own auth: D1 migration (people, passkeys, sign-in links, auth
+       sessions, guests, agent tokens), `auth.ts` routes (setup, enroll,
+       sign-in, guest links), rate limit, UI (`SignIn.tsx`: gate, setup,
+       enroll, guest link, account; group page sign-in links and admin
+       toggle; session Guests panel), `pp remote` bearer tokens and
+       `pp invite` guest links on a remote, tests, README/SKILL.md.
+10. [ ] Deploy, one approved change at a time:
+    1. [x] `wrangler.jsonc`: `SETUP_TOKEN` only, no `workers.dev` or preview
+           URLs, D1 bound by name; `deploy` applies D1 migrations.
+    2. [x] ops: `plans.isozilla.com` (D1, R2, provisioned Worker, custom
+           domain), Access app removed (`eef13724`).
+    3. [x] `bun run check` (124 bun tests, 25 cloud tests), commit, push.
+    4. [ ] **Current:** Human: `SETUP_TOKEN` Worker secret.
+    5. [ ] Human: connect Workers Builds (root: repo root; build `bun run
  build`; deploy `bun run --cwd packages/cloud deploy`).
-   7. [ ] Verify on `plans.isozilla.com` (sign in, make a group, a session,
-          an agent token, `pp remote add`) before inviting anyone.
-10. [ ] **Current:** own auth (needs design approval): D1 migration (passkeys,
-        auth sessions, enrollment and guest links, app agent tokens; drop
-        email-keyed admin), Worker routes, UI (setup, enroll, sign-in,
-        account, invite and guest-link controls), `pp remote` bearer tokens,
-        tests, README/SKILL.md. Then steps 5–7 with `SETUP_TOKEN` only, and
-        the Access cut-over.
+    6. [ ] Verify `plans.isozilla.com` serves setup; tell the human it is
+           ready. They do setup, then a group, a session, an agent token,
+           `pp remote add`.
 
 ## Open questions
 
-1. Approve the own-auth design above?
-2. Guest links: one session each (recommended, same as local `pp invite`), or
-   a whole group?
+(none)
 
 ## Findings / gotchas
 
 - `@cloudflare/vitest-pool-workers` is deprecated: use `@cloudflare/vitest-plugin`
-  (`cloudflareTest()`, `exports` from `cloudflare:workers` instead of `SELF`,
-  MSW 3 + `@msw/cloudflare` instead of `fetchMock`).
+  (`cloudflareTest()`, `exports` from `cloudflare:workers` instead of `SELF`).
+- Passkey tests use a software authenticator (`SoftPasskey` in
+  `packages/cloud/test/helpers.ts`: ES256, `none` attestation, CBOR via
+  `@simplewebauthn/server/helpers`), so the real verification code runs.
+- `@simplewebauthn/browser` has no 14.1.0; server 14.1.0 pairs with browser
+  14.0.0.
+- Setup must verify the passkey before creating the admin, then write both in
+  one D1 batch; otherwise a failed ceremony leaves an admin with no passkey
+  and setup closed for good.
 - DO RPC return values must be serialisable: `create()` returning a summary
   with `meta: Record<string, unknown>` failed typecheck (TS2698); it returns
   nothing and the Worker reads the summary from D1.

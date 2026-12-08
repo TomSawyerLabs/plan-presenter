@@ -83,13 +83,14 @@ const USAGE = `pp - agent CLI for plan-presenter
   pp close <session>                       close the session
   pp rm <session>                          delete (or unregister) a session
   pp invite <session> [name ...] [--count N]   mint private review links, one per person
+                                           (on a remote: guest links; names required)
   pp reviewers <session> [--json]          list invited reviewers: name, done?, link
   pp version                               skill, host binary and running host versions
   pp update [--check] [--tag vX.Y.Z]       update now (release installs also update themselves)
   pp auto-update [on|off|status|now]       background self-update for release installs
 
-cloud instances (sessions shared with a team; people sign in, no invite links):
-  pp remote add <name> <url> --client-id <id>   save an agent token (asks for its secret)
+cloud instances (sessions shared with a team; members sign in with passkeys):
+  pp remote add <name> <url>               save an agent token (asks for it)
   pp remote [ls] | rm <name> | test <name>      list, forget, or check remotes
   pp new --remote <name> "<title>" [--group G] [--dir DIR]   create a session there; write
                                            its pages in the local folder it prints
@@ -296,12 +297,19 @@ interface Health {
 
 type CloudMe =
   | { kind: "agent"; name: string; groupId: string }
-  | { kind: "user"; email: string; name: string | null };
+  | { kind: "user" | "guest"; name: string };
 
 function describeMe(me: CloudMe): string {
   return me.kind === "agent"
     ? `agent token "${me.name}" for group ${me.groupId}`
-    : `signed in as ${me.name ?? me.email}`;
+    : `signed in as ${me.name}`;
+}
+
+interface Guest {
+  id: string;
+  name: string;
+  createdAt: string;
+  lastSeenAt: string | null;
 }
 
 /** Health and identity of a remote: the check `pp remote test` runs. */
@@ -314,14 +322,21 @@ async function describeRemote(name: string): Promise<string> {
   return `remote "${name}" OK: ${target.base} (version ${h.version}), ${describeMe(me)}`;
 }
 
-/** Why `pp invite` does not apply on a remote, and where people are added instead. */
-async function noInvites(id: string): Promise<string> {
-  const s = await api<SessionSummary>(`/api/sessions/${encodeURIComponent(id)}`);
-  const where = s.group ? `${target.base}/#/g/${encodeURIComponent(s.group)}/manage` : target.base;
-  return (
-    `${id} is on remote "${target.remote}": people sign in instead of using invite links. ` +
-    `A contributor of the group adds them as reviewers at ${where}; then share ${sessionUrl(id)}`
-  );
+/** Guest links on a remote: one per named person, for this session only. */
+async function inviteGuests(id: string, names: string[]): Promise<void> {
+  if (!names.length)
+    die(
+      `${id} is on remote "${target.remote}": name each guest (pp invite ${id} "Ana" "Bo"). ` +
+        `Group members sign in themselves; share ${sessionUrl(id)} with them.`,
+    );
+  for (const name of names) {
+    const g = await api<Guest & { url: string }>(`/api/sessions/${encodeURIComponent(id)}/guests`, {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    });
+    out(`${g.id}  ${g.name}  ${g.url}`);
+  }
+  out("\n(each link is shown once; it opens only this session, until revoked on its Guests panel)");
 }
 
 /** Commands that must not trigger (or be interrupted by) background update checks. */
@@ -820,8 +835,8 @@ async function main(): Promise<void> {
     case "invite": {
       const id = need(1, "session");
       await useSession(id);
-      if (target.remote) return die(await noInvites(id));
       const names = args.slice(2);
+      if (target.remote) return inviteGuests(id, names);
       const count = names.length || Math.max(1, Number(str(flags.count) ?? 1));
       const lan = await shareBase();
       for (let i = 0; i < count; i++) {
@@ -843,18 +858,25 @@ async function main(): Promise<void> {
       const id = need(1, "session");
       await useSession(id);
       const list = await api<ReviewerRecord[]>(`/api/sessions/${encodeURIComponent(id)}/reviewers`);
-      if (flags.json) return out(JSON.stringify(list, null, 2));
       if (target.remote) {
-        // Signed-in people who have opened the session; no links to hand out.
-        if (!list.length) return out("(nobody has opened it yet)");
+        // People who have opened the session, and the guest links (never shown again).
+        const guests = await api<Guest[]>(`/api/sessions/${encodeURIComponent(id)}/guests`);
+        if (flags.json) return out(JSON.stringify({ reviewers: list, guests }, null, 2));
+        if (!list.length) out("(nobody has opened it yet)");
         for (const r of list) {
           const seen = r.submittedAt
             ? `done ${r.submittedAt}`
             : `last seen ${r.lastSeenAt ?? r.createdAt}`;
           out(`${r.id}  ${r.name ?? "(no name)"}  [${seen}]`);
         }
+        if (guests.length) out("\nguest links:");
+        for (const g of guests)
+          out(
+            `${g.id}  ${g.name}  [${g.lastSeenAt ? `last seen ${g.lastSeenAt}` : "not opened yet"}]`,
+          );
         return;
       }
+      if (flags.json) return out(JSON.stringify(list, null, 2));
       if (!list.length) return out("(no reviewers invited; see: pp invite)");
       const lan = await shareBase();
       for (const r of list) out(describeReviewer(id, r, lan));
@@ -878,9 +900,8 @@ async function main(): Promise<void> {
       const sub = args[1] ?? "ls";
       if (sub === "ls" || sub === "list") {
         const all = listRemotes();
-        if (!all.length)
-          return out("(no remotes; add one with: pp remote add <name> <url> --client-id <id>)");
-        for (const [name, r] of all) out(`${name}  ${r.url}  client id ${r.clientId}`);
+        if (!all.length) return out("(no remotes; add one with: pp remote add <name> <url>)");
+        for (const [name, r] of all) out(`${name}  ${r.url}`);
         return;
       }
       if (sub === "add") {
@@ -888,29 +909,26 @@ async function main(): Promise<void> {
         if (!REMOTE_NAME.test(name))
           die(`a remote name is lowercase letters, digits, - and _ (got "${name}")`);
         const url = remoteUrl(need(3, "instance URL"));
-        const clientId = str(flags["client-id"]);
-        if (!clientId)
-          die("missing --client-id (shown with the token on the instance's group page)");
-        const secret = await readSecret(`client secret for ${clientId}: `);
-        if (!secret) die("no secret given");
+        const token = await readSecret("agent token (from the group's page on the instance): ");
+        if (!token) die("no token given");
         // Check the token before saving it, so a typo never lands in the config.
-        target = targetFor(name, { url, clientId }, secret);
+        target = targetFor(name, { url }, token);
         const me = await api<CloudMe>("/api/me");
-        saveRemote(name, { url, clientId }, secret);
+        saveRemote(name, { url }, token);
         out(`saved remote "${name}": ${describeMe(me)}`);
-        out(`secret stored in ${credentialsPath()}`);
+        out(`token stored in ${credentialsPath()}`);
         return;
       }
       if (sub === "rm" || sub === "remove") {
         const name = need(2, "remote name");
         if (!removeRemote(name)) die(`no remote named "${name}"`);
         out(
-          `removed remote "${name}" and its secret (the token still works until it is revoked on the instance)`,
+          `removed remote "${name}" and its token (which still works until it is revoked on the instance)`,
         );
         return;
       }
       if (sub === "test") return out(await describeRemote(need(2, "remote name")));
-      die("usage: pp remote [ls] | add <name> <url> --client-id <id> | rm <name> | test <name>");
+      die("usage: pp remote [ls] | add <name> <url> | rm <name> | test <name>");
     }
 
     default:
