@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ESNext"],
+    // Runtime and binding types come from `wrangler types`, not Node or Bun.
+    "types": []
+  },
+  "include": ["src", "worker-configuration.d.ts"]
+}

@@ -1,0 +1,29 @@
+{
+  "name": "@plan-presenter/cloud",
+  "version": "0.3.0",
+  "private": true,
+  "description": "plan-presenter on Cloudflare: a Worker behind Cloudflare Access, one Durable Object per session, D1 for groups and roles, R2 for assets.",
+  "type": "module",
+  "scripts": {
+    "types": "wrangler types",
+    "typecheck": "wrangler types --check && tsc --noEmit && tsc --noEmit -p test",
+    "test": "vitest run",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@plan-presenter/host": "workspace:*",
+    "@plan-presenter/protocol": "workspace:*",
+    "hono": "^4.13.0",
+    "jose": "^6.3.1",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.10.4",
+    "@msw/cloudflare": "^0.2.0",
+    "msw": "^3.0.10",
+    "typescript": "^5.9.0",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.171.1"
+  }
+}

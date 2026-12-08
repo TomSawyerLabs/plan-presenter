@@ -52,6 +52,14 @@ export type Reviewer = z.infer<typeof Reviewer>;
 export const ReviewerPublic = Reviewer.omit({ token: true });
 export type ReviewerPublic = z.infer<typeof ReviewerPublic>;
 
+/**
+ * `GET …/reviewers/me`: the reviewer this request speaks for, and whether
+ * they may moderate (edit, resolve, or delete anyone's items: cloud
+ * contributors and admins).
+ */
+export const ReviewerMe = ReviewerPublic.extend({ moderator: z.boolean().default(false) });
+export type ReviewerMe = z.infer<typeof ReviewerMe>;
+
 /** Who left a feedback item or reply, when it came through an invite link. */
 export const ReviewerRef = z.object({ id: z.string(), name: z.string().optional() });
 export type ReviewerRef = z.infer<typeof ReviewerRef>;
@@ -155,7 +163,10 @@ export type PageSummary = z.infer<typeof PageSummary>;
 
 /** What browsers get: the manifest with reviewer tokens stripped. */
 export const SessionSummary = SessionManifest.omit({ reviewers: true }).extend({
+  /** Where the session lives: its directory (local host) or its URL (cloud). */
   dir: z.string(),
+  /** The group it belongs to (cloud instances only). */
+  group: z.string().optional(),
   pageSummaries: z.array(PageSummary),
   openFeedback: z.number().int(),
   /** Batches sent by a human that no `pp wait` has picked up yet. */

@@ -15,7 +15,7 @@
     "build": "bun --filter=@plan-presenter/ui run build",
     "build:desktop": "bun --filter=@plan-presenter/desktop run build",
     "typecheck": "bun --filter='*' run typecheck",
-    "test": "bun test",
+    "test": "bun test && bun run --filter=@plan-presenter/cloud test",
     "lint": "oxlint",
     "format": "oxfmt",
     "format:check": "oxfmt --check",

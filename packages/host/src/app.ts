@@ -153,6 +153,7 @@ export async function createHost(opts: HostOptions): Promise<Host> {
     c.json({
       ok: true,
       version: HOST_VERSION,
+      mode: "local",
       root: store.backend.root,
       pid: process.pid,
       execPath: process.execPath,

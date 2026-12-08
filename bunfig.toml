@@ -1,0 +1,3 @@
+[test]
+# Worker tests run inside workerd under Vitest (`bun run --filter @plan-presenter/cloud test`).
+pathIgnorePatterns = ["packages/cloud/**"]

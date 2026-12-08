@@ -19,3 +19,6 @@ packages/host/bin/
 apps/desktop/artifacts/
 # per-task git worktrees (git worktree add .worktrees/<name>)
 .worktrees/
+# Wrangler local state and local Worker secrets
+.wrangler/
+.dev.vars*

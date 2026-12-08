@@ -19,6 +19,7 @@
     "@plan-presenter/protocol": "workspace:*",
     "mermaid": "^11.17.0",
     "react": "^19.2.0",
+    "react-aria-components": "^1.23.0",
     "react-dom": "^19.2.0",
     "uplot": "^1.6.32"
   },

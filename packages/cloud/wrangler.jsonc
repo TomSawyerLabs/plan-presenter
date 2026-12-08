@@ -1,0 +1,42 @@
+// Base Worker config: what every instance shares, and what local dev and tests
+// run. Instance values (account, D1 database id, hostname, Access team and
+// AUD) are not in this public repo: see README "Cloud instance".
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "plan-presenter",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "observability": { "enabled": true },
+  // The built UI (packages/ui/dist). Access protects these too: it sits in
+  // front of everything on the hostname.
+  "assets": {
+    "directory": "../ui/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/ws"],
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "SESSIONS", "class_name": "SessionObject" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SessionObject"] }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "plan-presenter",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations",
+    },
+  ],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "plan-presenter-files" }],
+  "vars": {
+    // Access team domain, e.g. "example.cloudflareaccess.com".
+    "ACCESS_TEAM_DOMAIN": "",
+    // Application Audience (AUD) tag of the Access application.
+    "ACCESS_AUD": "",
+    // Account that owns the Access app (for minting agent service tokens).
+    "CF_ACCOUNT_ID": "",
+  },
+  // Set with `wrangler secret put`: ADMIN_EMAILS (comma-separated), and
+  // CF_API_TOKEN (account token with Access: Service Tokens Edit).
+  "secrets": { "required": ["ADMIN_EMAILS", "CF_API_TOKEN"] },
+}

@@ -24,6 +24,7 @@ import {
   formatFeedbackMarkdown,
   type LiveEvent,
   type Reviewer,
+  type ReviewerMe,
   type SessionSummary,
 } from "@plan-presenter/protocol";
 import { z } from "zod";
@@ -64,6 +65,11 @@ const FeedbackQuery = z.object({
   author: z.string().optional(),
   batch: z.coerce.number().int().optional(),
   since: z.coerce.number().int().optional(),
+  /**
+   * Directory to show page paths under (md format). A cloud agent passes its
+   * local mirror, since the instance cannot know where the agent's files are.
+   */
+  dir: z.string().optional(),
 });
 const PageBody = z.object({ source: z.string() });
 const DeliveredBody = z.object({ through: z.number().int().nonnegative() });
@@ -158,11 +164,13 @@ export function sessionRoutes(opts: SessionRoutesOptions): Hono {
 
   /** The reviewer behind this request (what the UI shows as "Reviewing as"). */
   app.get("/:id/reviewers/me", async (c) => {
-    const id = c.req.param("id");
-    await authorize(c, id, "read");
+    const [id, viewer] = await as(c, "read");
     const r = await opts.me(c, id);
     if (!r) throw new NotFound("no reviewer identity on this request");
-    return c.json(publicReviewer(r));
+    return c.json({
+      ...publicReviewer(r),
+      moderator: viewer?.moderator === true,
+    } satisfies ReviewerMe);
   });
 
   app.patch("/:id/reviewers/:rid", async (c) => {
@@ -234,7 +242,7 @@ export function sessionRoutes(opts: SessionRoutesOptions): Hono {
     const items = await store.listFeedback(id, q);
     if (q.format === "md") {
       const s = await store.summary(id);
-      return c.text(formatFeedbackMarkdown(s, items, { sessionDir: s.dir }));
+      return c.text(formatFeedbackMarkdown(s, items, { sessionDir: q.dir ?? s.dir }));
     }
     return c.json(items);
   });
