@@ -29,14 +29,15 @@ export const SessionStatus = z.enum([
 export type SessionStatus = z.infer<typeof SessionStatus>;
 
 /**
- * A named reviewer: someone the agent invited with a unique URL. The token in
- * the URL identifies them; feedback they leave is stamped with `{id, name}`.
- * Not authentication (the host has none): it tells the agent who said what.
+ * A named reviewer. On the local host: someone the agent invited with a
+ * unique URL, whose token identifies them (attribution, not authentication).
+ * On a cloud instance: a signed-in user, recorded on first visit, with no
+ * token. Either way, feedback they leave is stamped with `{id, name}`.
  */
 export const Reviewer = z.object({
   id: z.string(),
-  /** URL-safe secret from the invite link; never shown to other reviewers. */
-  token: z.string().min(16),
+  /** URL-safe secret from a local invite link; never shown to other reviewers. Absent in the cloud. */
+  token: z.string().min(16).optional(),
   /** Display name; the UI asks for one on first visit if the agent gave none. */
   name: z.string().optional(),
   createdAt: z.iso.datetime(),

@@ -65,7 +65,7 @@ if (await hostIsUp()) {
     await host.stop();
     server.stop(true);
   };
-  console.log(`plan-presenter: host started at ${url} (sessions: ${host.store.root})`);
+  console.log(`plan-presenter: host started at ${url} (sessions: ${host.store.backend.root})`);
 }
 
 const win = new BrowserWindow({

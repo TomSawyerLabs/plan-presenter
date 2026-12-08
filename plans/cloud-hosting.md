@@ -21,8 +21,13 @@ host keeps working unchanged for solo use.
 - Authentication: Cloudflare Access. The Worker also verifies the
   `Cf-Access-Jwt-Assertion` JWT itself; it never trusts headers alone.
 - Hostname: `plans.isozilla.com`.
+- (2026-12-08) Design below approved, including all four former open
+  questions: roles Admin / Contributor / Reviewer (Viewer later if needed);
+  Access sign-in = Google Workspace domain + one-time PIN for named outside
+  emails; only admins add contributors, contributors add reviewers; start
+  with one instance, code supports more.
 
-## Proposed design (pending approval of the open questions)
+## Design
 
 ### One instance, many groups
 
@@ -76,31 +81,83 @@ host keeps working unchanged for solo use.
 - `<Folder>` and `file://` links render as copyable paths (no host to open on).
 - Reviewer invite links are replaced by group membership by email.
 
+### Code structure (how the pieces are reused)
+
+- **`SessionStore` keeps all the session logic** (feedback rules, batches,
+  render errors, baselines) and talks to a **`SessionBackend`** for
+  persistence: manifest, feedback file, baseline file, page sources, assets.
+  - `FsSessionBackend` (host): today's directories, registry, external dirs.
+  - `DurableObjectSessionBackend` (cloud): SQLite tables inside the session's
+    DO; the feedback file is stored one row per item and written as a diff
+    against an in-memory copy, so writes stay small as sessions grow.
+- **Viewer, not Reviewer, reaches the store**: `{ id, name?, moderator }`.
+  Local invite tokens map to non-moderator viewers (today's behaviour);
+  cloud users map from their sign-in, with `moderator` for contributors and
+  admins (may edit/resolve anyone's items). `Reviewer.token` becomes optional:
+  cloud reviewer records carry no token.
+- **Session routes are shared**: `app.ts`'s `/api/sessions/:id/*` handlers move
+  into a module parameterised by `viewerFor` and `authorize(action)`. The host
+  mounts it with today's (no-auth) rules; the session DO mounts it with the
+  identity the Worker passes in.
+- **Worker** (`packages/cloud`): verifies the Access JWT (`jose`, team certs,
+  app AUD), resolves the user (D1), checks group role, then forwards session
+  requests to the session's DO with the resolved identity in a header that
+  only the Worker can set (DOs are not reachable from outside). It serves the
+  UI as static assets and the group / membership / token APIs itself.
+- **Session list** reads D1 only: each DO writes its summary snapshot to the
+  `sessions` row whenever it changes, so listing never fans out to DOs.
+- **Live updates**: one WebSocket per open session, terminated in that
+  session's DO (hibernation API). The session list refreshes on an interval
+  and on focus.
+- **Page hash**: `Bun.hash` is replaced by a portable hash so compile code runs
+  in workerd.
+
+### D1 schema (first cut)
+
+- `users(id, email unique, name, created_at, last_seen_at)`; admins come from
+  the required `ADMIN_EMAILS` var (fails loudly if unset).
+- `groups(id slug, name, description, created_at, created_by)`
+- `memberships(group_id, user_id, role in (contributor, reviewer), added_by, added_at)`
+  — adding someone by email creates their `users` row before first sign-in.
+- `sessions(id, group_id, title, status, created_at, updated_at, summary_json)`
+- `agent_tokens(id, group_id, name, client_id unique, created_by, created_at, revoked_at)`
+
+### Agent tokens
+
+- Access app has two policies: Allow (domain + one-time PIN emails) and
+  Service Auth (any valid service token). The Worker accepts a service token
+  only if its client id is registered in `agent_tokens`, and only for that
+  token's group.
+- Contributors mint tokens from the UI; the Worker creates the Access service
+  token through the Cloudflare API (needs an account-owned API token with
+  Access: Service Tokens Edit) and shows the secret once. Revoking deletes it.
+
 ## Plan / steps
 
-1. [ ] **Current:** settle the open questions below.
-2. [ ] `SessionStore` interface; filesystem backend passes existing tests.
-3. [ ] Worker package (`packages/worker`): Hono app, Access JWT verification,
-       D1 schema + migrations, roles middleware.
-4. [ ] Durable Object session backend + WebSockets + `wait`.
-5. [ ] R2 assets.
-6. [ ] UI: group list, membership management, cloud `Transport`.
-7. [ ] CLI: instance config, `pp push`/`pp sync`, service-token auth.
-8. [ ] Stage infra (Worker, D1, R2, Access app, DNS) for approval, one change
-       at a time; deploy; verify on `plans.isozilla.com`.
+1. [x] Settle the open questions.
+2. [x] `SessionBackend` seam + `Viewer` + portable page hash; host
+       tests still pass (82). Portable entry: `@plan-presenter/host/core`.
+3. [ ] **Current:** Shared session routes module; host mounts it; host tests still pass.
+4. [ ] `packages/cloud`: Worker, Access JWT verification, D1 schema +
+       migrations, roles, groups/memberships/tokens API, tests
+       (`@cloudflare/vitest-pool-workers`).
+5. [ ] Session DO: backend, shared routes, WebSockets, `wait`, D1 summary sync.
+6. [ ] R2 assets (upload + serve).
+7. [ ] UI: cloud mode (groups, members, agent tokens, per-session socket,
+       Access session expiry).
+8. [ ] CLI: remotes config, `pp new --remote --group`, `pp push`/`pp sync`,
+       service-token auth; SKILL.md.
+9. [ ] README + this plan; stage infra (Worker, D1, R2, Access app + policies,
+       API token, DNS) for approval one change at a time; deploy; verify on
+       `plans.isozilla.com`.
 
 ## Open questions
 
-1. Roles: are Admin / Contributor / Reviewer right? Recommendation: yes; add a
-   read-only Viewer later only if someone needs it.
-2. Who may sign in at all (the Access policy)? Options: a list of emails, an
-   email domain, or a Google Workspace / GitHub identity provider.
-   Recommendation: a Google Workspace domain if co-workers share one, plus
-   one-time PIN for named outside emails.
-3. Second instance: what would it separate? Recommendation: start with one;
-   the code supports more from day one.
-4. Should contributors be able to add other contributors, or only admins?
-   Recommendation: contributors add reviewers only; admins add contributors.
+1. Is the Cloudflare account on **Workers Paid** ($5/month)? MDX compiling
+   needs more than the free plan's 10 ms CPU per request. Recommendation:
+   yes, Workers Paid; nothing else here should cost extra at team size.
+2. Which Google Workspace domain is the sign-in domain? (Needed only at the
+   infra step.)
 
 ## Findings / gotchas
 

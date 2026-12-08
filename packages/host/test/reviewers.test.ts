@@ -5,9 +5,10 @@ import { join } from "node:path";
 import type { Feedback, Reviewer, ReviewerPublic } from "@plan-presenter/protocol";
 import { createHost, type Host } from "../src/app.ts";
 import { Forbidden, SessionStore } from "../src/store.ts";
+import { FsSessionBackend } from "../src/fs-backend.ts";
 
 let root: string;
-let store: SessionStore;
+let store: SessionStore<FsSessionBackend>;
 
 const anchor = { pageId: "p", blockId: "p-1", block: null, selection: null, targetId: null };
 const comment = (body: string) => ({
@@ -19,7 +20,7 @@ const comment = (body: string) => ({
 
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "pp-rev-"));
-  store = new SessionStore(root);
+  store = new SessionStore(new FsSessionBackend(root));
   await store.init();
   await store.createSession({ id: "s", title: "T", allowedRoots: [], meta: {} });
 });
@@ -126,6 +127,30 @@ describe("reviewers in the store", () => {
     expect(done.submittedAt).toBeDefined();
   });
 
+  test("signed-in viewers: recorded without a token; moderators may touch anyone's items", async () => {
+    const ana = { id: "u_ana", name: "Ana" };
+    const mod = { id: "u_mod", name: "Mo", moderator: true };
+    const r = await store.ensureReviewer("s", ana);
+    expect(r.token).toBeUndefined();
+    expect(r.lastSeenAt).toBeDefined();
+    await store.ensureReviewer("s", { ...ana, name: "Ana B" });
+    const list = await store.listReviewers("s");
+    expect(list).toHaveLength(1);
+    expect(list[0]!.name).toBe("Ana B");
+    // A token-less record never matches a token lookup.
+    expect(await store.findReviewerByToken("s", "undefined")).toBeNull();
+
+    const item = await store.createFeedback("s", comment("mine"), ana);
+    expect(item.reviewer).toEqual({ id: "u_ana", name: "Ana" });
+    await expect(
+      store.updateFeedback("s", item.id, { body: "x" }, { id: "u_other" }),
+    ).rejects.toBeInstanceOf(Forbidden);
+    const resolved = await store.updateFeedback("s", item.id, { status: "resolved" }, mod);
+    expect(resolved.status).toBe("resolved");
+    await store.deleteFeedback("s", item.id, mod);
+    expect(await store.listFeedback("s")).toHaveLength(0);
+  });
+
   test("a version-1 manifest (no reviewers, no version) still loads", async () => {
     const dir = join(root, "s");
     writeFileSync(
@@ -168,7 +193,7 @@ describe("reviewer tokens over HTTP", () => {
     const app = host.app;
     const created = await app.request("/api/sessions/s/reviewers", json("POST", { name: "Chris" }));
     expect(created.status).toBe(201);
-    const chris = (await created.json()) as Reviewer;
+    const chris = (await created.json()) as Reviewer & { token: string };
     expect(chris.token.length).toBeGreaterThanOrEqual(16);
     // Empty body is fine: an unnamed reviewer.
     const anon = (await (

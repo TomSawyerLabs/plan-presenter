@@ -28,6 +28,7 @@ import {
 } from "@plan-presenter/protocol";
 import { z } from "zod";
 import { openInFileManager, OpenRefused } from "./open.ts";
+import { FsSessionBackend } from "./fs-backend.ts";
 import {
   Conflict,
   Forbidden,
@@ -61,7 +62,7 @@ export interface HostOptions {
 
 export interface Host {
   app: Hono;
-  store: SessionStore;
+  store: SessionStore<FsSessionBackend>;
   watcher: SessionWatcher;
   websocket: ReturnType<typeof createBunWebSocket<ServerWebSocket>>["websocket"];
   broadcast: (event: LiveEvent) => void;
@@ -82,7 +83,7 @@ const PageBody = z.object({ source: z.string() });
 const DeliveredBody = z.object({ through: z.number().int().nonnegative() });
 
 export async function createHost(opts: HostOptions): Promise<Host> {
-  const store = new SessionStore(opts.root);
+  const store = new SessionStore(new FsSessionBackend(opts.root));
   await store.init();
 
   const { upgradeWebSocket, websocket } = createBunWebSocket<ServerWebSocket>();
@@ -227,7 +228,7 @@ export async function createHost(opts: HostOptions): Promise<Host> {
     c.json({
       ok: true,
       version: HOST_VERSION,
-      root: store.root,
+      root: store.backend.root,
       pid: process.pid,
       execPath: process.execPath,
       startedAt,
@@ -266,7 +267,7 @@ export async function createHost(opts: HostOptions): Promise<Host> {
 
   app.post("/api/sessions/register", async (c) => {
     const { dir } = RegisterSession.parse(await c.req.json());
-    const m = await store.registerExternal(dir);
+    const m = await store.backend.registerExternal(dir);
     watcher.add(resolve(dir));
     broadcast({ type: "session.changed", sessionId: m.id });
     return c.json(await summary(m.id), 201);
@@ -388,7 +389,7 @@ export async function createHost(opts: HostOptions): Promise<Host> {
   app.get("/api/sessions/:id/files/*", async (c) => {
     const id = c.req.param("id");
     const rel = decodeURIComponent(c.req.path.split(`/files/`).slice(1).join("/files/"));
-    const abs = await store.assetPath(id, rel);
+    const abs = await store.backend.assetPath(id, rel);
     const file = Bun.file(abs);
     return new Response(file, {
       headers: {
@@ -539,7 +540,7 @@ export async function createHost(opts: HostOptions): Promise<Host> {
   app.post("/api/open", async (c) => {
     const { sessionId, path } = OpenPathRequest.parse(await c.req.json());
     const m = await store.readManifest(sessionId);
-    const roots = [...m.allowedRoots, store.sessionDir(sessionId)];
+    const roots = [...m.allowedRoots, store.backend.sessionDir(sessionId)];
     return c.json(await openInFileManager(path, roots));
   });
 

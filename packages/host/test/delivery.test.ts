@@ -8,6 +8,7 @@ import { join } from "node:path";
 import type { CreateFeedback, LiveEvent, SessionSummary } from "@plan-presenter/protocol";
 import { createHost, type Host } from "../src/app.ts";
 import { SessionStore } from "../src/store.ts";
+import { FsSessionBackend } from "../src/fs-backend.ts";
 
 const comment = (body: string): CreateFeedback => ({
   kind: "comment",
@@ -18,11 +19,11 @@ const comment = (body: string): CreateFeedback => ({
 
 describe("delivery cursor in the store", () => {
   let root: string;
-  let store: SessionStore;
+  let store: SessionStore<FsSessionBackend>;
 
   beforeEach(async () => {
     root = mkdtempSync(join(tmpdir(), "pp-deliver-"));
-    store = new SessionStore(root);
+    store = new SessionStore(new FsSessionBackend(root));
     await store.init();
     await store.createSession({ id: "s", title: "T", allowedRoots: [], meta: {} });
   });
@@ -55,7 +56,7 @@ describe("delivery cursor in the store", () => {
     expect(await store.markDelivered("s", 99)).toEqual({ deliveredBatch: 1 });
     expect(await store.markDelivered("s", 0)).toEqual({ deliveredBatch: 1 });
     // Survives a reload from disk.
-    const again = new SessionStore(root);
+    const again = new SessionStore(new FsSessionBackend(root));
     await again.init();
     expect((await again.readFeedbackFile("s")).deliveredBatch).toBe(1);
   });
@@ -84,7 +85,7 @@ describe("delivery cursor in the store", () => {
     const file = await store.readFeedbackFile("s");
     const legacy = { version: file.version, lastBatch: file.lastBatch, items: file.items };
     await Bun.write(join(root, "s", "feedback.json"), JSON.stringify(legacy));
-    const fresh = new SessionStore(root);
+    const fresh = new SessionStore(new FsSessionBackend(root));
     await fresh.init();
     expect((await fresh.readFeedbackFile("s")).deliveredBatch).toBe(0);
     expect(await fresh.nextUndeliveredBatch("s")).toEqual({ batch: 1, reviewer: null });

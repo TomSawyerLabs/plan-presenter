@@ -3,13 +3,14 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NotFound, SessionStore } from "../src/store.ts";
+import { FsSessionBackend } from "../src/fs-backend.ts";
 
 let root: string;
-let store: SessionStore;
+let store: SessionStore<FsSessionBackend>;
 
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "pp-store-"));
-  store = new SessionStore(root);
+  store = new SessionStore(new FsSessionBackend(root));
   await store.init();
 });
 
@@ -110,11 +111,11 @@ describe("SessionStore", () => {
         }),
       );
       writeFileSync(join(ext, "pages", "01.mdx"), "# hi\n");
-      const m = await store.registerExternal(ext);
+      const m = await store.backend.registerExternal(ext);
       expect(m.id).toBe("ext1");
-      expect(store.sessionDir("ext1")).toBe(ext);
-      expect(store.sessionIdForPath(join(ext, "pages", "01.mdx"))).toBe("ext1");
-      expect(store.watchRoots()).toContain(ext);
+      expect(store.backend.sessionDir("ext1")).toBe(ext);
+      expect(store.backend.sessionIdForPath(join(ext, "pages", "01.mdx"))).toBe("ext1");
+      expect(store.backend.watchRoots()).toContain(ext);
       expect(await store.listPageIds("ext1")).toEqual(["01"]);
       await store.deleteSession("ext1");
       expect(existsSync(join(ext, "session.json"))).toBe(true);
@@ -127,9 +128,13 @@ describe("SessionStore", () => {
   test("assetPath refuses traversal and non-files", async () => {
     const m = await store.createSession({ id: "s3", title: "T", allowedRoots: [], meta: {} });
     writeFileSync(join(root, m.id, "assets", "a.txt"), "x");
-    expect(await store.assetPath(m.id, "assets/a.txt")).toBe(join(root, m.id, "assets", "a.txt"));
-    await expect(store.assetPath(m.id, "../registry.json")).rejects.toBeInstanceOf(NotFound);
-    await expect(store.assetPath(m.id, "assets")).rejects.toBeInstanceOf(NotFound);
+    expect(await store.backend.assetPath(m.id, "assets/a.txt")).toBe(
+      join(root, m.id, "assets", "a.txt"),
+    );
+    await expect(store.backend.assetPath(m.id, "../registry.json")).rejects.toBeInstanceOf(
+      NotFound,
+    );
+    await expect(store.backend.assetPath(m.id, "assets")).rejects.toBeInstanceOf(NotFound);
   });
 });
 

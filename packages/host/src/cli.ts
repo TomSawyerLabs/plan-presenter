@@ -69,7 +69,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 
   const url = `http://${values.host === "0.0.0.0" ? "localhost" : values.host}:${server.port}`;
   console.log(
-    `plan-presenter host ${HOST_VERSION} at ${url}  (sessions: ${host.store.root}; ui: ${ui?.description ?? "none"})`,
+    `plan-presenter host ${HOST_VERSION} at ${url}  (sessions: ${host.store.backend.root}; ui: ${ui?.description ?? "none"})`,
   );
   if (!ui) console.log("no built UI found: run `bun run build` or use `bun run dev:ui`");
 

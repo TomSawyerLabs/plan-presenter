@@ -13,6 +13,7 @@ import {
 import { createHost, type Host } from "../src/app.ts";
 import { compilePage } from "../src/compile.ts";
 import { SessionStore } from "../src/store.ts";
+import { FsSessionBackend } from "../src/fs-backend.ts";
 
 const comment = (body: string): CreateFeedback => ({
   kind: "comment",
@@ -94,11 +95,11 @@ Single user only.
 
 describe("changes since the viewer last sent", () => {
   let root: string;
-  let store: SessionStore;
+  let store: SessionStore<FsSessionBackend>;
 
   beforeEach(async () => {
     root = mkdtempSync(join(tmpdir(), "pp-updates-"));
-    store = new SessionStore(root);
+    store = new SessionStore(new FsSessionBackend(root));
     await store.init();
     await store.createSession({ id: "s", title: "T", allowedRoots: [], meta: {} });
     await store.writePage("s", "plan", PAGE);

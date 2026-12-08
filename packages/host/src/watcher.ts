@@ -7,6 +7,7 @@
 import { watch, type FSWatcher } from "chokidar";
 import { basename, relative, sep } from "node:path";
 import type { LiveEvent } from "@plan-presenter/protocol";
+import type { FsSessionBackend } from "./fs-backend.ts";
 import type { SessionStore } from "./store.ts";
 
 export type EventSink = (event: LiveEvent) => void;
@@ -16,13 +17,13 @@ export class SessionWatcher {
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(
-    private store: SessionStore,
+    private store: SessionStore<FsSessionBackend>,
     private emit: EventSink,
     private debounceMs = 80,
   ) {}
 
   start(): void {
-    this.watcher = watch(this.store.watchRoots(), {
+    this.watcher = watch(this.store.backend.watchRoots(), {
       ignoreInitial: true,
       ignored: (p) => /(^|[\\/])(node_modules|\.git)([\\/]|$)/.test(p) || p.endsWith(".tmp"),
       awaitWriteFinish: { stabilityThreshold: 60, pollInterval: 20 },
@@ -55,9 +56,9 @@ export class SessionWatcher {
   }
 
   private handle(kind: string, path: string): void {
-    const sessionId = this.store.sessionIdForPath(path);
+    const sessionId = this.store.backend.sessionIdForPath(path);
     if (!sessionId) return;
-    const dir = this.store.sessionDir(sessionId);
+    const dir = this.store.backend.sessionDir(sessionId);
     const rel = relative(dir, path).split(sep).join("/");
     const name = basename(path);
 

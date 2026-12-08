@@ -4,14 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Feedback, RenderErrorData } from "@plan-presenter/protocol";
 import { SessionStore } from "../src/store.ts";
+import { FsSessionBackend } from "../src/fs-backend.ts";
 
 let root: string;
-let store: SessionStore;
+let store: SessionStore<FsSessionBackend>;
 let events: Array<{ id: string; created: boolean }>;
 
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "pp-err-"));
-  store = new SessionStore(root);
+  store = new SessionStore(new FsSessionBackend(root));
   await store.init();
   events = [];
   store.onRenderError = (item: Feedback, created: boolean) => events.push({ id: item.id, created });

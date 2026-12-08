@@ -1,25 +1,12 @@
 /**
- * Session store: a root directory of session folders plus a registry of
- * externally-located sessions.
+ * Session store: every rule about sessions (feedback ownership, batches,
+ * render errors, "changed since you sent" baselines), over a `SessionBackend`
+ * that only persists what a session is made of.
  *
- *   <root>/
- *     registry.json            { external: { "<id>": "<abs dir>" } }
- *     <id>/                    a session (see layout below)
- *
- *   <session dir>/
- *     session.json             SessionManifest (agent-authored, host updates status/updatedAt)
- *     pages/*.mdx              one page per file; id = filename sans extension
- *     assets/**                images, video, data files; served read-only
- *     feedback.json            FeedbackFile (host-owned)
- *     baseline.json            BaselineFile: what each viewer had seen at their last send (host-owned)
- *
- * Feedback is persisted to disk on every change so an agent can read it
- * directly (`cat feedback.json`) even if the host dies.
+ * Portable: no filesystem or Bun APIs here, so the same store runs in the
+ * local Bun host (`FsSessionBackend`) and in a Cloudflare Durable Object.
  */
 
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
 import {
   BaselineFile,
   CompiledPage,
@@ -45,24 +32,23 @@ import {
   type ViewerBaseline,
   changedBlockIds,
 } from "@plan-presenter/protocol";
+import { Conflict, Forbidden, NotFound, type SessionBackend } from "./backend.ts";
 import { compilePage, hashSource } from "./compile.ts";
 
-export class NotFound extends Error {
-  override name = "NotFound";
-}
-export class Conflict extends Error {
-  override name = "Conflict";
-}
-/** A reviewer token tried to touch something that is not theirs. */
-export class Forbidden extends Error {
-  override name = "Forbidden";
-}
+export { Conflict, Forbidden, NotFound };
 
-interface Registry {
-  external: Record<string, string>;
+/**
+ * Who is making a request, as the store sees it. Absent means the owner path
+ * of the local host (no token: full rights, nothing stamped). An invite-link
+ * reviewer is a viewer with only their own items; a cloud user is a viewer
+ * whose `moderator` flag (contributors and admins) lets them edit, resolve,
+ * or delete anyone's items. Feedback a viewer leaves is stamped `{id, name}`.
+ */
+export interface Viewer {
+  id: string;
+  name?: string;
+  moderator?: boolean;
 }
-
-const PAGE_EXT = /\.mdx?$/i;
 
 function now(): string {
   return new Date().toISOString();
@@ -74,11 +60,15 @@ function newId(prefix: string): string {
 
 /** 24 random bytes as base64url: 32 chars, safe in a URL without encoding. */
 function newToken(): string {
-  return Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("base64url");
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  return btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
 }
 
-/** What gets stamped onto feedback: the reviewer's id and current name. */
-export function reviewerRef(r: Reviewer): ReviewerRef {
+/** What gets stamped onto feedback: the viewer's id and current name. */
+export function reviewerRef(r: Viewer): ReviewerRef {
   return r.name === undefined ? { id: r.id } : { id: r.id, name: r.name };
 }
 
@@ -98,36 +88,14 @@ export function undeliveredBatchNumbers(file: FeedbackFile): number[] {
   return [...set].sort((a, b) => a - b);
 }
 
-/** Ownership rule for token-bearing requests: only your own items. */
-function assertOwner(item: Feedback, reviewer: Reviewer | undefined, verb: string): void {
-  if (reviewer && item.reviewer?.id !== reviewer.id)
-    throw new Forbidden(`reviewer ${reviewer.id} may not ${verb} feedback ${item.id}`);
+/** Ownership rule: a viewer edits only their own items unless they moderate. */
+function assertOwner(item: Feedback, viewer: Viewer | undefined, verb: string): void {
+  if (viewer && !viewer.moderator && item.reviewer?.id !== viewer.id)
+    throw new Forbidden(`reviewer ${viewer.id} may not ${verb} feedback ${item.id}`);
 }
 
-async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
-  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile(tmp, JSON.stringify(value, null, 2) + "\n", "utf8");
-  // Windows refuses to replace a file that another handle (watcher, AV, a
-  // reader) has open for a moment; retry briefly before giving up.
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await rename(tmp, path);
-      return;
-    } catch (err) {
-      const code = (err as { code?: string }).code;
-      if ((code === "EPERM" || code === "EBUSY" || code === "EACCES") && attempt < 8) {
-        await Bun.sleep(15 * (attempt + 1));
-        continue;
-      }
-      await rm(tmp, { force: true });
-      throw err;
-    }
-  }
-}
-
-export class SessionStore {
-  readonly root: string;
-  private registry: Registry = { external: {} };
+export class SessionStore<B extends SessionBackend = SessionBackend> {
+  readonly backend: B;
   private compiled = new Map<string, CompiledPage>();
   /** Per-session write chain: every read-modify-write of a session's files runs in turn. */
   private chains = new Map<string, Promise<unknown>>();
@@ -152,85 +120,35 @@ export class SessionStore {
     return next;
   }
 
-  constructor(root: string) {
-    this.root = resolve(root);
+  constructor(backend: B) {
+    this.backend = backend;
   }
 
   async init(): Promise<void> {
-    await mkdir(this.root, { recursive: true });
-    const p = join(this.root, "registry.json");
-    if (existsSync(p)) {
-      try {
-        const raw = JSON.parse(await readFile(p, "utf8")) as Partial<Registry>;
-        this.registry = { external: raw.external ?? {} };
-      } catch {
-        this.registry = { external: {} };
-      }
-    }
-  }
-
-  private async saveRegistry(): Promise<void> {
-    await writeJsonAtomic(join(this.root, "registry.json"), this.registry);
+    await this.backend.init?.();
   }
 
   // ------------------------------------------------------------- sessions
 
-  /** Absolute directory for a session id, whether internal or registered. */
-  sessionDir(id: string): string {
-    return this.registry.external[id] ?? join(this.root, id);
-  }
-
-  /** Reverse lookup used by the watcher: which session owns this path? */
-  sessionIdForPath(path: string): string | null {
-    const p = resolve(path);
-    for (const [id, dir] of Object.entries(this.registry.external)) {
-      if (p.startsWith(resolve(dir))) return id;
-    }
-    if (p.startsWith(this.root)) {
-      const rest = p.slice(this.root.length).replace(/^[\\/]/, "");
-      const first = rest.split(/[\\/]/)[0];
-      return first && first !== "registry.json" ? first : null;
-    }
-    return null;
-  }
-
-  watchRoots(): string[] {
-    return [this.root, ...Object.values(this.registry.external)];
-  }
-
-  async listSessionIds(): Promise<string[]> {
-    const ids = new Set<string>(Object.keys(this.registry.external));
-    for (const entry of await readdir(this.root, { withFileTypes: true })) {
-      if (entry.isDirectory() && existsSync(join(this.root, entry.name, "session.json"))) {
-        ids.add(entry.name);
-      }
-    }
-    return [...ids].sort();
+  listSessionIds(): Promise<string[]> {
+    return this.backend.listSessionIds();
   }
 
   async readManifest(id: string): Promise<SessionManifest> {
-    const p = join(this.sessionDir(id), "session.json");
-    if (!existsSync(p)) throw new NotFound(`session ${id}`);
-    const parsed = SessionManifest.safeParse(JSON.parse(await readFile(p, "utf8")));
+    const raw = await this.backend.readManifest(id);
+    if (raw === null || raw === undefined) throw new NotFound(`session ${id}`);
+    const parsed = SessionManifest.safeParse(raw);
     if (!parsed.success) throw new Error(`invalid session.json for ${id}: ${parsed.error.message}`);
     return parsed.data;
   }
 
-  private async writeManifest(m: SessionManifest): Promise<void> {
-    await writeJsonAtomic(join(this.sessionDir(m.id), "session.json"), m);
+  private writeManifest(m: SessionManifest): Promise<void> {
+    return this.backend.writeManifest(m.id, m);
   }
 
   async createSession(input: CreateSession, opts: { dir?: string } = {}): Promise<SessionManifest> {
     const id = input.id ?? newId("s").replace("_", "-");
-    if (existsSync(join(this.sessionDir(id), "session.json")))
-      throw new Conflict(`session ${id} exists`);
-    if (opts.dir) {
-      this.registry.external[id] = resolve(opts.dir);
-      await this.saveRegistry();
-    }
-    const dir = this.sessionDir(id);
-    await mkdir(join(dir, "pages"), { recursive: true });
-    await mkdir(join(dir, "assets"), { recursive: true });
+    await this.backend.createSession(id, opts);
     const ts = now();
     const manifest: SessionManifest = {
       version: MANIFEST_VERSION,
@@ -239,7 +157,7 @@ export class SessionStore {
       status: "drafting",
       createdAt: ts,
       updatedAt: ts,
-      allowedRoots: input.allowedRoots.map((r) => resolve(r)),
+      allowedRoots: input.allowedRoots.map((r) => this.backend.normaliseRoot(r)),
       pages: [],
       meta: input.meta,
       reviewers: [],
@@ -247,17 +165,6 @@ export class SessionStore {
     await this.writeManifest(manifest);
     await this.writeFeedbackFile(id, { version: 1, lastBatch: 0, deliveredBatch: 0, items: [] });
     return manifest;
-  }
-
-  /** Register an existing directory that already contains session.json. */
-  async registerExternal(dir: string): Promise<SessionManifest> {
-    const abs = resolve(dir);
-    const p = join(abs, "session.json");
-    if (!existsSync(p)) throw new NotFound(`no session.json in ${abs}`);
-    const parsed = SessionManifest.parse(JSON.parse(await readFile(p, "utf8")));
-    this.registry.external[parsed.id] = abs;
-    await this.saveRegistry();
-    return parsed;
   }
 
   updateSession(id: string, patch: UpdateSession): Promise<SessionManifest> {
@@ -271,7 +178,7 @@ export class SessionStore {
       ...(patch.title !== undefined && { title: patch.title }),
       ...(patch.status !== undefined && { status: patch.status }),
       ...(patch.allowedRoots !== undefined && {
-        allowedRoots: patch.allowedRoots.map((r) => resolve(r)),
+        allowedRoots: patch.allowedRoots.map((r) => this.backend.normaliseRoot(r)),
       }),
       ...(patch.pages !== undefined && { pages: patch.pages }),
       ...(patch.meta !== undefined && { meta: { ...m.meta, ...patch.meta } }),
@@ -282,24 +189,15 @@ export class SessionStore {
   }
 
   async deleteSession(id: string): Promise<void> {
-    const dir = this.sessionDir(id);
-    if (!existsSync(join(dir, "session.json"))) throw new NotFound(`session ${id}`);
-    if (this.registry.external[id]) {
-      // Never delete a directory we didn't create; just forget it.
-      delete this.registry.external[id];
-      await this.saveRegistry();
-    } else {
-      await rm(dir, { recursive: true, force: true });
-    }
+    await this.backend.deleteSession(id);
     for (const key of this.compiled.keys()) if (key.startsWith(`${id}/`)) this.compiled.delete(key);
   }
 
   /**
-   * The session as one viewer sees it: `viewer` is the invited reviewer making
-   * the request, or undefined for the owner. Only the "changed since you sent"
-   * fields differ between viewers.
+   * The session as one viewer sees it (undefined: the owner path). Only the
+   * "changed since you sent" fields differ between viewers.
    */
-  async summary(id: string, viewer?: Reviewer): Promise<SessionSummary> {
+  async summary(id: string, viewer?: Viewer): Promise<SessionSummary> {
     const m = await this.readManifest(id);
     const pageIds = await this.listPageIds(id);
     const fb = await this.readFeedbackFile(id);
@@ -320,7 +218,7 @@ export class SessionStore {
     }
     return {
       ...m,
-      dir: this.sessionDir(id),
+      dir: this.backend.location(id),
       pageSummaries,
       openFeedback: open.length,
       undeliveredBatches: undeliveredBatchNumbers(fb).length,
@@ -342,14 +240,36 @@ export class SessionStore {
   /** Resolve an invite token for a session; null when it is not one of ours. */
   async findReviewerByToken(id: string, token: string): Promise<Reviewer | null> {
     const m = await this.readManifest(id);
-    return m.reviewers.find((r) => r.token === token) ?? null;
+    return m.reviewers.find((r) => r.token !== undefined && r.token === token) ?? null;
   }
 
-  createReviewer(id: string, input: CreateReviewer): Promise<Reviewer> {
+  /**
+   * The reviewer record for a signed-in viewer (cloud), created on first
+   * visit without a token: identity comes from the sign-in, not a link. Marks
+   * them seen and keeps the name current, so `pp reviewers` shows who looked.
+   */
+  ensureReviewer(id: string, viewer: Viewer): Promise<Reviewer> {
     return this.locked(id, async () => {
       const m = await this.readManifest(id);
       const ts = now();
-      const reviewer: Reviewer = {
+      let r = m.reviewers.find((x) => x.id === viewer.id);
+      if (!r) {
+        r = { id: viewer.id, createdAt: ts };
+        m.reviewers.push(r);
+      }
+      if (viewer.name !== undefined) r.name = viewer.name;
+      r.lastSeenAt = ts;
+      await this.writeManifest(m);
+      return r;
+    });
+  }
+
+  /** A local invite: a reviewer with a fresh link token. */
+  createReviewer(id: string, input: CreateReviewer): Promise<Reviewer & { token: string }> {
+    return this.locked(id, async () => {
+      const m = await this.readManifest(id);
+      const ts = now();
+      const reviewer: Reviewer & { token: string } = {
         id: newId("rv"),
         token: newToken(),
         ...(input.name !== undefined && { name: input.name }),
@@ -416,16 +336,9 @@ export class SessionStore {
 
   // ---------------------------------------------------------------- pages
 
-  pagePath(id: string, pageId: string): string {
-    return join(this.sessionDir(id), "pages", `${pageId}.mdx`);
-  }
-
   async listPageIds(id: string): Promise<string[]> {
     const m = await this.readManifest(id);
-    const dir = join(this.sessionDir(id), "pages");
-    if (!existsSync(dir)) return [];
-    const files = (await readdir(dir)).filter((f) => PAGE_EXT.test(f));
-    const ids = files.map((f) => f.replace(PAGE_EXT, ""));
+    const ids = await this.backend.listPages(id);
     // Manifest order first, then remaining by frontmatter.order, then name.
     const pinned = m.pages.filter((p) => ids.includes(p));
     const rest = ids.filter((p) => !pinned.includes(p));
@@ -440,11 +353,9 @@ export class SessionStore {
   }
 
   async readPageSource(id: string, pageId: string): Promise<string> {
-    const p = this.pagePath(id, pageId);
-    const alt = p.replace(/\.mdx$/, ".md");
-    const path = existsSync(p) ? p : existsSync(alt) ? alt : null;
-    if (!path) throw new NotFound(`page ${id}/${pageId}`);
-    return readFile(path, "utf8");
+    const source = await this.backend.readPage(id, pageId);
+    if (source === null) throw new NotFound(`page ${id}/${pageId}`);
+    return source;
   }
 
   async getPage(id: string, pageId: string): Promise<CompiledPage> {
@@ -500,15 +411,12 @@ export class SessionStore {
 
   async writePage(id: string, pageId: string, source: string): Promise<void> {
     await this.readManifest(id);
-    await mkdir(join(this.sessionDir(id), "pages"), { recursive: true });
-    await writeFile(this.pagePath(id, pageId), source, "utf8");
+    await this.backend.writePage(id, pageId, source);
     this.compiled.delete(`${id}/${pageId}`);
   }
 
   async deletePage(id: string, pageId: string): Promise<void> {
-    const p = this.pagePath(id, pageId);
-    if (!existsSync(p)) throw new NotFound(`page ${id}/${pageId}`);
-    await rm(p);
+    if (!(await this.backend.deletePage(id, pageId))) throw new NotFound(`page ${id}/${pageId}`);
     this.compiled.delete(`${id}/${pageId}`);
   }
 
@@ -516,41 +424,22 @@ export class SessionStore {
     this.compiled.delete(`${id}/${pageId}`);
   }
 
-  /** Resolve an asset path inside the session dir, refusing traversal. */
-  async assetPath(id: string, rel: string): Promise<string> {
-    const dir = resolve(this.sessionDir(id));
-    const abs = resolve(dir, rel);
-    if (!abs.startsWith(dir)) throw new NotFound(`asset ${rel}`);
-    try {
-      const s = await stat(abs);
-      if (!s.isFile()) throw new NotFound(`asset ${rel}`);
-    } catch {
-      throw new NotFound(`asset ${rel}`);
-    }
-    return abs;
-  }
-
   // ------------------------------------------------------------- feedback
 
-  private feedbackPath(id: string): string {
-    return join(this.sessionDir(id), "feedback.json");
-  }
-
   async readFeedbackFile(id: string): Promise<FeedbackFile> {
-    const p = this.feedbackPath(id);
-    if (!existsSync(p)) {
-      if (!existsSync(join(this.sessionDir(id), "session.json")))
-        throw new NotFound(`session ${id}`);
+    const raw = await this.backend.readFeedback(id);
+    if (raw === null || raw === undefined) {
+      if ((await this.backend.readManifest(id)) === null) throw new NotFound(`session ${id}`);
       return { version: 1, lastBatch: 0, deliveredBatch: 0, items: [] };
     }
-    const parsed = FeedbackFile.safeParse(JSON.parse(await readFile(p, "utf8")));
+    const parsed = FeedbackFile.safeParse(raw);
     if (!parsed.success)
       throw new Error(`invalid feedback.json for ${id}: ${parsed.error.message}`);
     return parsed.data;
   }
 
   private async writeFeedbackFile(id: string, file: FeedbackFile): Promise<void> {
-    await writeJsonAtomic(this.feedbackPath(id), file);
+    await this.backend.writeFeedback(id, file);
   }
 
   async listFeedback(
@@ -689,19 +578,20 @@ export class SessionStore {
   }
 
   /**
-   * The optional `reviewer` on the mutators below is the resolved invite-token
-   * holder. With one, new items/replies are stamped with `{id, name}`, edits
-   * and deletes are limited to that reviewer's own items, and "send" batches
-   * only their items. Without one (the owner path) behaviour is unchanged.
+   * The optional `reviewer` on the mutators below is the viewer making the
+   * request (an invite-token holder, or a signed-in cloud user). With one, new
+   * items/replies are stamped with `{id, name}`, edits and deletes are limited
+   * to their own items unless they moderate, and "send" batches only their
+   * items. Without one (the owner path) behaviour is unchanged.
    */
-  createFeedback(id: string, input: CreateFeedback, reviewer?: Reviewer): Promise<Feedback> {
+  createFeedback(id: string, input: CreateFeedback, reviewer?: Viewer): Promise<Feedback> {
     return this.locked(id, () => this.createFeedbackUnlocked(id, input, reviewer));
   }
 
   private async createFeedbackUnlocked(
     id: string,
     input: CreateFeedback,
-    reviewer?: Reviewer,
+    reviewer?: Viewer,
   ): Promise<Feedback> {
     const file = await this.readFeedbackFile(id);
     const ts = now();
@@ -730,7 +620,7 @@ export class SessionStore {
     id: string,
     feedbackId: string,
     patch: UpdateFeedback,
-    reviewer?: Reviewer,
+    reviewer?: Viewer,
   ): Promise<Feedback> {
     return this.locked(id, () => this.updateFeedbackUnlocked(id, feedbackId, patch, reviewer));
   }
@@ -739,7 +629,7 @@ export class SessionStore {
     id: string,
     feedbackId: string,
     patch: UpdateFeedback,
-    reviewer?: Reviewer,
+    reviewer?: Viewer,
   ): Promise<Feedback> {
     const file = await this.readFeedbackFile(id);
     const item = file.items.find((f) => f.id === feedbackId);
@@ -754,7 +644,7 @@ export class SessionStore {
     return item;
   }
 
-  deleteFeedback(id: string, feedbackId: string, reviewer?: Reviewer): Promise<void> {
+  deleteFeedback(id: string, feedbackId: string, reviewer?: Viewer): Promise<void> {
     return this.locked(id, async () => {
       const file = await this.readFeedbackFile(id);
       const idx = file.items.findIndex((f) => f.id === feedbackId);
@@ -771,7 +661,7 @@ export class SessionStore {
     feedbackId: string,
     author: "human" | "agent",
     body: string,
-    reviewer?: Reviewer,
+    reviewer?: Viewer,
   ): Promise<Feedback> {
     return this.locked(id, () => this.addReplyUnlocked(id, feedbackId, author, body, reviewer));
   }
@@ -781,7 +671,7 @@ export class SessionStore {
     feedbackId: string,
     author: "human" | "agent",
     body: string,
-    reviewer?: Reviewer,
+    reviewer?: Viewer,
   ): Promise<Feedback> {
     const file = await this.readFeedbackFile(id);
     const item = file.items.find((f) => f.id === feedbackId);
@@ -807,7 +697,7 @@ export class SessionStore {
    * For a reviewer, only their own pending items go, and they are marked
    * submitted.
    */
-  async sendBatch(id: string, reviewer?: Reviewer): Promise<{ batch: number; items: Feedback[] }> {
+  async sendBatch(id: string, reviewer?: Viewer): Promise<{ batch: number; items: Feedback[] }> {
     // What the human is looking at as they send: the agent's edits from here
     // on are what the viewer gets highlighted. Compiling may itself take the
     // lock (render-error bookkeeping), so snapshot before entering it.
@@ -837,7 +727,7 @@ export class SessionStore {
    * "Mark as read": the viewer has seen the agent's updates, so the current
    * pages become their baseline and nothing is highlighted until the next edit.
    */
-  async markSeen(id: string, viewer?: Reviewer): Promise<void> {
+  async markSeen(id: string, viewer?: Viewer): Promise<void> {
     const snapshot = await this.snapshotBlocks(id);
     await this.locked(id, () => this.writeBaselineUnlocked(id, viewerKey(viewer), snapshot));
   }
@@ -855,21 +745,10 @@ export class SessionStore {
     return { takenAt: now(), pages };
   }
 
-  private baselinePath(id: string): string {
-    return join(this.sessionDir(id), "baseline.json");
-  }
-
   async readBaselineFile(id: string): Promise<BaselineFile> {
-    const empty: BaselineFile = { version: 1, viewers: {} };
-    const p = this.baselinePath(id);
-    if (!existsSync(p)) return empty;
     // Only ever a convenience for the viewer: a bad file means "nothing highlighted".
-    try {
-      const parsed = BaselineFile.safeParse(JSON.parse(await readFile(p, "utf8")));
-      return parsed.success ? parsed.data : empty;
-    } catch {
-      return empty;
-    }
+    const parsed = BaselineFile.safeParse(await this.backend.readBaseline(id));
+    return parsed.success ? parsed.data : { version: 1, viewers: {} };
   }
 
   private async writeBaselineUnlocked(
@@ -879,7 +758,7 @@ export class SessionStore {
   ): Promise<void> {
     const file = await this.readBaselineFile(id);
     file.viewers[key] = baseline;
-    await writeJsonAtomic(this.baselinePath(id), file);
+    await this.backend.writeBaseline(id, file);
   }
 
   /**
@@ -934,14 +813,14 @@ export class SessionStore {
   }
 }
 
-/** Baseline key: the reviewer's id, or "owner" for the tokenless path. */
-function viewerKey(viewer: Reviewer | undefined): string {
+/** Baseline key: the viewer's id, or "owner" for the tokenless path. */
+function viewerKey(viewer: Viewer | undefined): string {
   return viewer ? `reviewer:${viewer.id}` : "owner";
 }
 
 export function titleFromId(pageId: string): string {
   return (
-    basename(pageId)
+    pageId
       .replace(/^\d+[-_.]?/, "")
       .replace(/[-_]+/g, " ")
       .replace(/\b\w/g, (c) => c.toUpperCase()) || pageId
