@@ -2,6 +2,7 @@
  * Hono application: REST + WebSocket + static UI.
  *
  * This is one adapter over the framework-agnostic core (`SessionStore`,
+ * `sessionRoutes`, `LiveHub`) plus the local-only pieces (`FsSessionBackend`,
  * `SessionWatcher`, `openInFileManager`). A native t3code integration would
  * wrap the same core in its own Effect services instead of mounting this app.
  */
@@ -12,16 +13,8 @@ import { createBunWebSocket } from "hono/bun";
 import type { ServerWebSocket } from "bun";
 import { resolve } from "node:path";
 import {
-  CreateFeedback,
-  CreateReply,
-  CreateReviewer,
   CreateSession,
   OpenPathRequest,
-  ReportRenderError,
-  UpdateFeedback,
-  UpdateReviewer,
-  UpdateSession,
-  formatFeedbackMarkdown,
   type LiveEvent,
   type Reviewer,
   type SessionSummary,
@@ -29,14 +22,9 @@ import {
 import { z } from "zod";
 import { openInFileManager, OpenRefused } from "./open.ts";
 import { FsSessionBackend } from "./fs-backend.ts";
-import {
-  Conflict,
-  Forbidden,
-  NotFound,
-  SessionStore,
-  publicReviewer,
-  reviewerRef,
-} from "./store.ts";
+import { LiveHub } from "./live.ts";
+import { errorHandler, sessionRoutes } from "./routes.ts";
+import { Forbidden, SessionStore } from "./store.ts";
 import { SessionWatcher } from "./watcher.ts";
 import { uiFilesFromDir, type UiFiles } from "./ui-files.ts";
 import pkg from "../package.json" with { type: "json" };
@@ -70,17 +58,6 @@ export interface Host {
 }
 
 const RegisterSession = z.object({ dir: z.string().min(1) });
-const FeedbackQuery = z.object({
-  format: z.enum(["json", "md"]).optional(),
-  pageId: z.string().optional(),
-  status: z.string().optional(),
-  kind: z.string().optional(),
-  author: z.string().optional(),
-  batch: z.coerce.number().int().optional(),
-  since: z.coerce.number().int().optional(),
-});
-const PageBody = z.object({ source: z.string() });
-const DeliveredBody = z.object({ through: z.number().int().nonnegative() });
 
 export async function createHost(opts: HostOptions): Promise<Host> {
   const store = new SessionStore(new FsSessionBackend(opts.root));
@@ -90,14 +67,8 @@ export async function createHost(opts: HostOptions): Promise<Host> {
   // Keyed by the underlying socket: Hono gives every WebSocket event a fresh
   // WSContext wrapper, so the wrapper cannot identify the client again on close.
   const clients = new Map<unknown, { send: (data: string) => void }>();
-  // Long-poll waiters (agent CLI `pp wait`) keyed by session id.
-  const waiters = new Map<string, Set<(e: LiveEvent) => void>>();
-  // Sessions whose last waiter left moments ago: `pp wait` re-polls every
-  // 25 s, and the gap between two polls is not the agent going away.
-  const lingering = new Map<string, ReturnType<typeof setTimeout>>();
-  const waitGraceMs = opts.waitGraceMs ?? 5_000;
 
-  const broadcast = (event: LiveEvent) => {
+  const live = new LiveHub((event) => {
     const data = JSON.stringify(event);
     for (const [key, c] of clients) {
       try {
@@ -106,45 +77,14 @@ export async function createHost(opts: HostOptions): Promise<Host> {
         clients.delete(key);
       }
     }
-    const sid = "sessionId" in event ? event.sessionId : null;
-    if (sid) for (const w of waiters.get(sid) ?? []) w(event);
     opts.onEvent?.(event);
-  };
-
-  /** Whether an agent is in `pp wait` on this session (see `waitGraceMs`). */
-  const isAgentWaiting = (id: string) => (waiters.get(id)?.size ?? 0) > 0 || lingering.has(id);
-
-  const addWaiter = (id: string, fn: (e: LiveEvent) => void) => {
-    const was = isAgentWaiting(id);
-    const t = lingering.get(id);
-    if (t !== undefined) {
-      clearTimeout(t);
-      lingering.delete(id);
-    }
-    const set = waiters.get(id) ?? new Set();
-    waiters.set(id, set);
-    set.add(fn);
-    if (!was) broadcast({ type: "agent.waiting", sessionId: id, waiting: true });
-  };
-
-  const removeWaiter = (id: string, fn: (e: LiveEvent) => void) => {
-    const set = waiters.get(id);
-    if (!set?.delete(fn) || set.size > 0) return;
-    waiters.delete(id);
-    lingering.set(
-      id,
-      setTimeout(() => {
-        lingering.delete(id);
-        if (!isAgentWaiting(id))
-          broadcast({ type: "agent.waiting", sessionId: id, waiting: false });
-      }, waitGraceMs),
-    );
-  };
+  }, opts.waitGraceMs ?? 5_000);
+  const broadcast = (event: LiveEvent) => live.broadcast(event);
 
   /** The store's summary plus live host state it cannot see. */
-  const summary = async (id: string, viewer?: Reviewer): Promise<SessionSummary> => ({
-    ...(await store.summary(id, viewer)),
-    agentWaiting: isAgentWaiting(id),
+  const summary = async (id: string): Promise<SessionSummary> => ({
+    ...(await store.summary(id)),
+    agentWaiting: live.isAgentWaiting(id),
   });
 
   // Render errors created/reopened by the store (compile errors, viewer
@@ -196,24 +136,9 @@ export async function createHost(opts: HostOptions): Promise<Host> {
     return r;
   };
 
-  /** A token may only act on its own reviewer record; the owner path may act on any. */
-  const ownReviewer = async (c: Context, id: string, rid: string) => {
-    const me = await reviewerFor(c, id);
-    if (me && me.id !== rid) throw new Forbidden("this review link belongs to another reviewer");
-    return me;
-  };
-
-  app.onError((err, c) => {
-    if (err instanceof NotFound) return c.json({ error: err.message }, 404);
-    if (err instanceof Conflict) return c.json({ error: err.message }, 409);
-    if (err instanceof Forbidden) return c.json({ error: err.message }, 403);
-    if (err instanceof OpenRefused) return c.json({ error: err.message }, 403);
-    if (err instanceof z.ZodError)
-      return c.json({ error: "invalid request", issues: err.issues }, 400);
-    if (err instanceof SyntaxError) return c.json({ error: `invalid JSON: ${err.message}` }, 400);
-    console.error(err);
-    return c.json({ error: err.message ?? "internal error" }, 500);
-  });
+  app.onError((err, c) =>
+    err instanceof OpenRefused ? c.json({ error: err.message }, 403) : errorHandler(err, c),
+  );
 
   // ----------------------------------------------------------------- meta
   // Activity is what the auto-updater uses to decide the host is idle and can
@@ -234,7 +159,7 @@ export async function createHost(opts: HostOptions): Promise<Host> {
       startedAt,
       activity: {
         clients: clients.size,
-        waiters: [...waiters.values()].reduce((n, set) => n + set.size, 0),
+        waiters: live.waiterCount(),
         lastRequestAt: lastRequestAt === null ? null : new Date(lastRequestAt).toISOString(),
       },
     }),
@@ -273,118 +198,6 @@ export async function createHost(opts: HostOptions): Promise<Host> {
     return c.json(await summary(m.id), 201);
   });
 
-  app.get("/api/sessions/:id", async (c) => {
-    const id = c.req.param("id");
-    return c.json(await summary(id, await reviewerFor(c, id)));
-  });
-
-  /** "Mark as read": clear this viewer's "updated since you sent" highlights. */
-  app.post("/api/sessions/:id/seen", async (c) => {
-    const id = c.req.param("id");
-    const me = await reviewerFor(c, id);
-    await store.markSeen(id, me);
-    return c.json(await summary(id, me));
-  });
-
-  app.patch("/api/sessions/:id", async (c) => {
-    const id = c.req.param("id");
-    const patch = UpdateSession.parse(await c.req.json());
-    await store.updateSession(id, patch);
-    broadcast({ type: "session.changed", sessionId: id });
-    return c.json(await summary(id));
-  });
-
-  app.delete("/api/sessions/:id", async (c) => {
-    const id = c.req.param("id");
-    await store.deleteSession(id);
-    broadcast({ type: "session.removed", sessionId: id });
-    return c.json({ ok: true });
-  });
-
-  // ------------------------------------------------------------ reviewers
-  // The agent's API for invites. Tokens are returned to the owner path only.
-  app.get("/api/sessions/:id/reviewers", async (c) => {
-    const id = c.req.param("id");
-    const me = await reviewerFor(c, id);
-    const list = await store.listReviewers(id);
-    return c.json(me ? list.map(publicReviewer) : list);
-  });
-
-  app.post("/api/sessions/:id/reviewers", async (c) => {
-    const id = c.req.param("id");
-    const raw = await c.req.text();
-    const body = CreateReviewer.parse(raw.trim() ? JSON.parse(raw) : {});
-    const r = await store.createReviewer(id, body);
-    broadcast({ type: "session.changed", sessionId: id });
-    return c.json(r, 201);
-  });
-
-  /** The record behind the token on this request (what the UI shows as "Reviewing as"). */
-  app.get("/api/sessions/:id/reviewers/me", async (c) => {
-    const id = c.req.param("id");
-    const me = await reviewerFor(c, id);
-    if (!me) throw new NotFound("no review token on this request");
-    await store.markReviewerSeen(id, me.id);
-    return c.json(publicReviewer(me));
-  });
-
-  app.patch("/api/sessions/:id/reviewers/:rid", async (c) => {
-    const id = c.req.param("id");
-    const rid = c.req.param("rid");
-    const me = await ownReviewer(c, id, rid);
-    const r = await store.updateReviewer(id, rid, UpdateReviewer.parse(await c.req.json()));
-    broadcast({ type: "session.changed", sessionId: id });
-    // The name is copied onto their items, so viewers refresh feedback too.
-    broadcast({ type: "feedback.changed", sessionId: id, feedbackId: "*" });
-    return c.json(me ? publicReviewer(r) : r);
-  });
-
-  /** Reviewer says they are done; wakes `pp wait` even with nothing to send. */
-  app.post("/api/sessions/:id/reviewers/:rid/submit", async (c) => {
-    const id = c.req.param("id");
-    const rid = c.req.param("rid");
-    const me = await ownReviewer(c, id, rid);
-    const r = await store.submitReview(id, rid);
-    // Done reviewing means they have read what is there.
-    await store.markSeen(id, r);
-    broadcast({ type: "reviewer.submitted", sessionId: id, reviewer: reviewerRef(r) });
-    broadcast({ type: "session.changed", sessionId: id });
-    return c.json(me ? publicReviewer(r) : r);
-  });
-
-  // ---------------------------------------------------------------- pages
-  app.get("/api/sessions/:id/pages", async (c) => {
-    const id = c.req.param("id");
-    const ids = await store.listPageIds(id);
-    return c.json(await Promise.all(ids.map((p) => store.getPage(id, p))));
-  });
-
-  app.get("/api/sessions/:id/pages/:pageId", async (c) =>
-    c.json(await store.getPage(c.req.param("id"), c.req.param("pageId"))),
-  );
-
-  app.get("/api/sessions/:id/pages/:pageId/source", async (c) =>
-    c.text(await store.readPageSource(c.req.param("id"), c.req.param("pageId"))),
-  );
-
-  app.put("/api/sessions/:id/pages/:pageId", async (c) => {
-    const id = c.req.param("id");
-    const pageId = c.req.param("pageId");
-    const { source } = PageBody.parse(await c.req.json());
-    await store.writePage(id, pageId, source);
-    broadcast({ type: "page.changed", sessionId: id, pageId });
-    await store.resolveRenderErrors(id, pageId);
-    return c.json(await store.getPage(id, pageId));
-  });
-
-  app.delete("/api/sessions/:id/pages/:pageId", async (c) => {
-    const id = c.req.param("id");
-    const pageId = c.req.param("pageId");
-    await store.deletePage(id, pageId);
-    broadcast({ type: "page.removed", sessionId: id, pageId });
-    return c.json({ ok: true });
-  });
-
   // Assets: anything inside the session dir, read-only, no traversal.
   app.get("/api/sessions/:id/files/*", async (c) => {
     const id = c.req.param("id");
@@ -399,142 +212,24 @@ export async function createHost(opts: HostOptions): Promise<Host> {
     });
   });
 
-  // ------------------------------------------------------------- feedback
-  app.get("/api/sessions/:id/feedback", async (c) => {
-    const id = c.req.param("id");
-    const q = FeedbackQuery.parse(c.req.query());
-    const items = await store.listFeedback(id, q);
-    if (q.format === "md") {
-      const s = await store.summary(id);
-      return c.text(formatFeedbackMarkdown(s, items, { sessionDir: s.dir }));
-    }
-    return c.json(items);
-  });
-
-  app.post("/api/sessions/:id/feedback", async (c) => {
-    const id = c.req.param("id");
-    const body = CreateFeedback.parse(await c.req.json());
-    const item = await store.createFeedback(id, body, await reviewerFor(c, id));
-    broadcast({ type: "feedback.changed", sessionId: id, feedbackId: item.id });
-    return c.json(item, 201);
-  });
-
-  app.patch("/api/sessions/:id/feedback/:fid", async (c) => {
-    const id = c.req.param("id");
-    const fid = c.req.param("fid");
-    const patch = UpdateFeedback.parse(await c.req.json());
-    const item = await store.updateFeedback(id, fid, patch, await reviewerFor(c, id));
-    broadcast({ type: "feedback.changed", sessionId: id, feedbackId: fid });
-    return c.json(item);
-  });
-
-  app.delete("/api/sessions/:id/feedback/:fid", async (c) => {
-    const id = c.req.param("id");
-    const fid = c.req.param("fid");
-    await store.deleteFeedback(id, fid, await reviewerFor(c, id));
-    broadcast({ type: "feedback.changed", sessionId: id, feedbackId: fid });
-    return c.json({ ok: true });
-  });
-
-  app.post("/api/sessions/:id/feedback/:fid/replies", async (c) => {
-    const id = c.req.param("id");
-    const fid = c.req.param("fid");
-    const { author, body } = CreateReply.parse(await c.req.json());
-    const item = await store.addReply(id, fid, author, body, await reviewerFor(c, id));
-    broadcast({ type: "feedback.changed", sessionId: id, feedbackId: fid });
-    return c.json(item);
-  });
-
-  /** Viewer-side render failure (mermaid, chart, asset, runtime, component). */
-  app.post("/api/sessions/:id/errors", async (c) => {
-    const id = c.req.param("id");
-    const body = ReportRenderError.parse(await c.req.json());
-    const r = await store.reportRenderError(id, body);
-    return c.json(r, r.created ? 201 : 200);
-  });
-
-  /** Human pressed "Send to agent". A reviewer's token sends only their items. */
-  app.post("/api/sessions/:id/send", async (c) => {
-    const id = c.req.param("id");
-    const me = await reviewerFor(c, id);
-    const result = await store.sendBatch(id, me);
-    broadcast({
-      type: "feedback.batch",
-      sessionId: id,
-      batch: result.batch,
-      ...(me && { reviewer: reviewerRef(me) }),
-    });
-    broadcast({ type: "session.changed", sessionId: id });
-    return c.json(result);
-  });
-
-  /**
-   * Long-poll for the agent CLI: resolves when a feedback batch is sent, a
-   * render error appears, a reviewer marks themselves done (or any feedback
-   * changes if `any=1`), or after `timeout` ms with `{timedOut}`.
-   *
-   * Level-triggered for batches: one sent while no agent was waiting (the
-   * agent died, timed out, or had not started) is returned at once with
-   * `pending: true`, oldest first. The agent advances the cursor with
-   * POST …/delivered once it has the batch, so a crash in between replays it.
-   */
-  app.get("/api/sessions/:id/wait", async (c) => {
-    const id = c.req.param("id");
-    await store.readManifest(id);
-    const any = c.req.query("any") === "1";
-    const timeout = Math.min(Number(c.req.query("timeout") ?? 25_000), 120_000);
-    const missed = await store.nextUndeliveredBatch(id);
-    if (missed) {
-      const event: LiveEvent = {
-        type: "feedback.batch",
-        sessionId: id,
-        batch: missed.batch,
-        ...(missed.reviewer && { reviewer: missed.reviewer }),
-      };
-      return c.json({ timedOut: false, pending: true, event });
-    }
-    // No await between the check above and subscribing below: a batch sent
-    // from here on reaches the waiter as a live event, one sent before it was
-    // in the file.
-    const signal = c.req.raw.signal;
-    const event = await new Promise<LiveEvent | null>((resolvePromise) => {
-      const finish = (e: LiveEvent | null) => {
-        clearTimeout(timer);
-        signal.removeEventListener("abort", onAbort);
-        removeWaiter(id, fn);
-        resolvePromise(e);
-      };
-      const timer = setTimeout(() => finish(null), timeout);
-      // The agent was killed mid-poll: stop counting it as waiting now rather
-      // than at the timeout.
-      const onAbort = () => finish(null);
-      const fn = (e: LiveEvent) => {
-        if (
-          e.type === "feedback.batch" ||
-          e.type === "render.error" ||
-          e.type === "reviewer.submitted" ||
-          (any && e.type === "feedback.changed")
-        )
-          finish(e);
-      };
-      if (signal.aborted) {
-        finish(null);
-        return;
-      }
-      signal.addEventListener("abort", onAbort);
-      addWaiter(id, fn);
-    });
-    return c.json({ timedOut: event === null, pending: false, event });
-  });
-
-  /** The agent has the batches up to `through`; later waits will not replay them. */
-  app.post("/api/sessions/:id/delivered", async (c) => {
-    const id = c.req.param("id");
-    const { through } = DeliveredBody.parse(await c.req.json());
-    const r = await store.markDelivered(id, through);
-    broadcast({ type: "session.changed", sessionId: id });
-    return c.json(r);
-  });
+  // Everything else about one session: shared with the cloud session DO.
+  app.route(
+    "/api/sessions",
+    sessionRoutes({
+      store,
+      live,
+      viewerFor: reviewerFor,
+      // No authentication on the local host (see README): every request may
+      // do everything; an invite token only limits feedback to its own items.
+      authorize: async () => {},
+      me: async (c, id) => {
+        const me = await reviewerFor(c, id);
+        if (!me) return null;
+        await store.markReviewerSeen(id, me.id);
+        return me;
+      },
+    }),
+  );
 
   // ----------------------------------------------------------------- open
   app.post("/api/open", async (c) => {
@@ -601,8 +296,7 @@ export async function createHost(opts: HostOptions): Promise<Host> {
     stop: async () => {
       await watcher.stop();
       clients.clear();
-      for (const t of lingering.values()) clearTimeout(t);
-      lingering.clear();
+      live.stop();
     },
   };
 }

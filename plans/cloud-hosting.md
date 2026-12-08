@@ -137,8 +137,8 @@ host keeps working unchanged for solo use.
 1. [x] Settle the open questions.
 2. [x] `SessionBackend` seam + `Viewer` + portable page hash; host
        tests still pass (82). Portable entry: `@plan-presenter/host/core`.
-3. [ ] **Current:** Shared session routes module; host mounts it; host tests still pass.
-4. [ ] `packages/cloud`: Worker, Access JWT verification, D1 schema +
+3. [x] Shared session routes module (`routes.ts`, `LiveHub` in `live.ts`); host mounts it; host tests still pass.
+4. [ ] **Current:** `packages/cloud`: Worker, Access JWT verification, D1 schema +
        migrations, roles, groups/memberships/tokens API, tests
        (`@cloudflare/vitest-pool-workers`).
 5. [ ] Session DO: backend, shared routes, WebSockets, `wait`, D1 summary sync.
