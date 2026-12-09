@@ -220,11 +220,11 @@ Replaces "Authentication vs. authorization" and "Agent tokens" below.
     2. [x] ops: `plans.isozilla.com` (D1, R2, provisioned Worker, custom
            domain), Access app removed (`eef13724`).
     3. [x] `bun run check` (124 bun tests, 25 cloud tests), commit, push.
-    4. [ ] Human: `SETUP_TOKEN` Worker secret (a deploy fails while it is
+    4. [x] Human: `SETUP_TOKEN` Worker secret (a deploy fails while it is
            missing).
     5. [x] Human: connect Workers Builds (root: repo root; build `bun run
  build`; deploy `bun run --cwd packages/cloud deploy`).
-    6. [ ] **Current:** first build (pushed 2026-12-08), then verify
+    6. [x] First build (2026-12-08, `64c3f4b`), then verify
            `plans.isozilla.com` serves setup; tell the human it is
            ready. They do setup, then a group, a session, an agent token,
            `pp remote add`.
@@ -234,6 +234,14 @@ Replaces "Authentication vs. authorization" and "Agent tokens" below.
 (none)
 
 ## Findings / gotchas
+
+- Live 2026-12-08: the human finished setup (`setupNeeded` false), and the
+  setup route answers 403 to a wrong token. A `SETUP_TOKEN` under 24
+  characters deploys fine but makes setup answer 500 ("instance
+  misconfigured").
+- Every (re)connect refetched the current page, and a new page object re-ran
+  the MDX and reloaded `<Embed>` iframes (visible flashing); fixed in
+  `b16edb1` by keeping a page whose hash is unchanged.
 
 - `@cloudflare/vitest-pool-workers` is deprecated: use `@cloudflare/vitest-plugin`
   (`cloudflareTest()`, `exports` from `cloudflare:workers` instead of `SELF`).
