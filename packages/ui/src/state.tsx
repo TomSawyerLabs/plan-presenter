@@ -92,6 +92,21 @@ export interface SessionProviderProps {
   children: ReactNode;
 }
 
+/**
+ * The page cache with `page` in it. An unchanged page (same source hash) keeps
+ * the cached object: a new one re-runs the MDX, which remounts every component,
+ * so an <Embed> reloads its iframe and flashes. Every (re)connect refetches the
+ * current page, so this is the common case.
+ */
+export function withPage(
+  pages: Map<string, CompiledPage>,
+  pageId: string,
+  page: CompiledPage,
+): Map<string, CompiledPage> {
+  if (pages.get(pageId)?.hash === page.hash) return pages;
+  return new Map(pages).set(pageId, page);
+}
+
 export function SessionProvider({
   transport,
   sessionId,
@@ -147,11 +162,7 @@ export function SessionProvider({
   const loadPage = useCallback(
     async (pid: string) => {
       const p = await transport.getPage(sessionId, pid);
-      setPages((prev) => {
-        const next = new Map(prev);
-        next.set(pid, p);
-        return next;
-      });
+      setPages((prev) => withPage(prev, pid, p));
       return p;
     },
     [transport, sessionId],
