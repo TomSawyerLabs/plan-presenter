@@ -220,10 +220,12 @@ Replaces "Authentication vs. authorization" and "Agent tokens" below.
     2. [x] ops: `plans.isozilla.com` (D1, R2, provisioned Worker, custom
            domain), Access app removed (`eef13724`).
     3. [x] `bun run check` (124 bun tests, 25 cloud tests), commit, push.
-    4. [ ] **Current:** Human: `SETUP_TOKEN` Worker secret.
-    5. [ ] Human: connect Workers Builds (root: repo root; build `bun run
+    4. [ ] Human: `SETUP_TOKEN` Worker secret (a deploy fails while it is
+           missing).
+    5. [x] Human: connect Workers Builds (root: repo root; build `bun run
  build`; deploy `bun run --cwd packages/cloud deploy`).
-    6. [ ] Verify `plans.isozilla.com` serves setup; tell the human it is
+    6. [ ] **Current:** first build (pushed 2026-12-08), then verify
+           `plans.isozilla.com` serves setup; tell the human it is
            ready. They do setup, then a group, a session, an agent token,
            `pp remote add`.
 
