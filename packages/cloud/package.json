@@ -1,6 +1,6 @@
 {
   "name": "@plan-presenter/cloud",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "plan-presenter on Cloudflare: a Worker behind Cloudflare Access, one Durable Object per session, D1 for groups and roles, R2 for assets.",
   "type": "module",
