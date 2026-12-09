@@ -4,32 +4,28 @@
  */
 
 import { useMemo, useState, type ReactNode } from "react";
-import type {
-  Feedback,
-  ReviewerRef,
-  SessionStatus,
-  SessionSummary,
-} from "@plan-presenter/protocol";
+import type { Feedback, SessionSummary } from "@plan-presenter/protocol";
+import { reviewerName, statusLabel } from "../labels.ts";
 import { useSession } from "../state.tsx";
 import { FeedbackSidebar } from "./FeedbackSidebar.tsx";
 import { PageView } from "./PageView.tsx";
 import { ReviewerNamePrompt } from "./ReviewerNamePrompt.tsx";
 
-const STATUS_LABEL: Record<SessionStatus, string> = {
-  drafting: "Agent is drafting",
-  "awaiting-review": "Ready for your review",
-  reviewed: "Feedback sent",
-  closed: "Closed",
-};
-
 export interface SessionViewProps {
   onBack?: () => void;
   /** Extra controls in the header, before the live indicator. */
   headerExtra?: ReactNode;
+  /**
+   * Show the "Reviewing as <name> · change" pill in the header. Defaults to
+   * true (used by local invite links and cloud guests); signed-in cloud users
+   * manage their name on their Account page instead.
+   */
+  showReviewerPill?: boolean;
 }
 
-export function SessionView({ onBack, headerExtra }: SessionViewProps) {
+export function SessionView({ onBack, headerExtra, showReviewerPill = true }: SessionViewProps) {
   const {
+    transport,
     session,
     connected,
     loading,
@@ -42,15 +38,16 @@ export function SessionView({ onBack, headerExtra }: SessionViewProps) {
     reviewer,
     markSeen,
   } = useSession();
+  const isCloud = transport.mode === "cloud";
   const [focusedRaw, setFocused] = useState<Feedback | null>(null);
-  // "Next update" walks the agent's changes; the cursor is the last one shown.
+  // "Next update" walks the document's changes; the cursor is the last one shown.
   const [reveal, setReveal] = useState<{ index: number; pageId: string; blockId: string | null }>();
   const [markingSeen, setMarkingSeen] = useState(false);
   const updates = useMemo(() => (session ? updatesOf(session) : []), [session]);
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 900);
   const [renaming, setRenaming] = useState(false);
   // An invited reviewer with no name yet is asked before anything else.
-  const askName = reviewer !== null && (renaming || !reviewer.name);
+  const askName = showReviewerPill && reviewer !== null && (renaming || !reviewer.name);
 
   // Focus only applies while its page is the current one.
   const focused = focusedRaw && focusedRaw.anchor.pageId === currentPageId ? focusedRaw : null;
@@ -88,14 +85,19 @@ export function SessionView({ onBack, headerExtra }: SessionViewProps) {
           </button>
         )}
         <h1 className="pp-title">{session.title}</h1>
-        <span className={`pp-pill pp-pill-${session.status}`}>{STATUS_LABEL[session.status]}</span>
-        {reviewer && (
+        <span className={`pp-pill pp-pill-${session.status}`}>
+          {statusLabel(session.status, isCloud)}
+        </span>
+        {showReviewerPill && reviewer && (
           <button
             type="button"
             className="pp-pill pp-pill-reviewer"
             onClick={() => setRenaming(true)}
           >
-            Reviewing as {reviewerName(reviewer)} · change
+            {isCloud
+              ? `Guest: ${reviewerName(reviewer)}`
+              : `Reviewing as ${reviewerName(reviewer)}`}{" "}
+            · change
           </button>
         )}
         <span className="pp-spacer" />
@@ -117,17 +119,36 @@ export function SessionView({ onBack, headerExtra }: SessionViewProps) {
       <div className="pp-banners">
         {session.status === "awaiting-review" && (
           <div className="pp-banner">
-            The agent is waiting for your review. Click anything to comment, then press{" "}
-            <strong>Send to agent</strong>.
+            {isCloud ? (
+              <>
+                Open for review. Click any block or select text to comment — feedback saves and
+                appears for everyone right away.
+              </>
+            ) : (
+              <>
+                The agent is waiting for your review. Click anything to comment, then press{" "}
+                <strong>Send to agent</strong>.
+              </>
+            )}
           </div>
         )}
         {updates.length > 0 && session.changesSince && (
           <div className="pp-banner pp-banner-updated" role="status">
             <span>
-              The agent updated{" "}
-              <strong>{updates.length === 1 ? "one place" : `${updates.length} places`}</strong>{" "}
-              since you sent feedback ({formatLocal(session.changesSince)}). Its answers are in the
-              document, marked <span className="pp-updated-key">updated</span>.
+              {isCloud ? (
+                <>
+                  <strong>{updates.length === 1 ? "One place" : `${updates.length} places`}</strong>{" "}
+                  updated since you last looked ({formatLocal(session.changesSince)}), marked{" "}
+                  <span className="pp-updated-key">updated</span>.
+                </>
+              ) : (
+                <>
+                  The agent updated{" "}
+                  <strong>{updates.length === 1 ? "one place" : `${updates.length} places`}</strong>{" "}
+                  since you sent feedback ({formatLocal(session.changesSince)}). Its answers are in
+                  the document, marked <span className="pp-updated-key">updated</span>.
+                </>
+              )}
             </span>
             <span className="pp-banner-actions">
               <button type="button" className="pp-button" onClick={nextUpdate}>
@@ -158,14 +179,23 @@ export function SessionView({ onBack, headerExtra }: SessionViewProps) {
         )}
         {!connected && (
           <div className="pp-banner pp-banner-err" role="alert">
-            <strong>Lost the connection to the host.</strong> Nothing you enter now is saved until
-            it comes back; feedback you already added is safe. Retrying…
+            {isCloud ? (
+              <>
+                <strong>Connection lost.</strong> New comments won’t save until you’re back online;
+                feedback you already added is safe. Reconnecting…
+              </>
+            ) : (
+              <>
+                <strong>Lost the connection to the host.</strong> Nothing you enter now is saved
+                until it comes back; feedback you already added is safe. Retrying…
+              </>
+            )}
           </div>
         )}
         {notice && (
           <div className="pp-banner pp-banner-err" role="alert">
-            <strong>{notice}</strong> Your text is still in the box; try again once the host is
-            back.
+            <strong>{notice}</strong> Your text is still in the box;{" "}
+            {isCloud ? "try again once reconnected." : "try again once the host is back."}
             <button type="button" className="pp-link-button" onClick={dismissNotice}>
               Dismiss
             </button>
@@ -177,7 +207,9 @@ export function SessionView({ onBack, headerExtra }: SessionViewProps) {
             {renderErrors.length === 1
               ? "One part of this session couldn’t render."
               : `${renderErrors.length} parts of this session couldn’t render.`}{" "}
-            The agent has been notified and will fix it; the page updates live.
+            {!isCloud || session.agentWaiting
+              ? "The agent has been notified and will fix it; the page updates live."
+              : "This has been logged for the author."}
           </div>
         )}
       </div>
@@ -253,8 +285,4 @@ function formatLocal(iso: string): string {
   return d.toDateString() === new Date().toDateString()
     ? time
     : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
-}
-
-export function reviewerName(r: ReviewerRef): string {
-  return r.name?.trim() || "unnamed reviewer";
 }

@@ -879,6 +879,37 @@ textarea {
   display: grid;
   gap: 6px;
 }
+.pp-reviewers summary {
+  cursor: pointer;
+  user-select: none;
+}
+.pp-reviewer-list {
+  margin-top: 6px;
+  gap: 4px;
+}
+.pp-sidebar-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--pp-border);
+}
+.pp-select {
+  font: inherit;
+  font-size: 0.85rem;
+  color: inherit;
+  background: var(--pp-bg);
+  border: 1px solid var(--pp-border);
+  border-radius: var(--pp-radius);
+  padding: 3px 6px;
+  flex: 1;
+  min-width: 0;
+}
+.pp-fb-edit {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0;
+}
 .pp-sidebar-list {
   overflow: auto;
   padding: 8px 10px;

@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { CloudHome } from "./components/cloud/CloudHome.tsx";
 import { GroupView } from "./components/cloud/GroupView.tsx";
-import { GuestLinks } from "./components/cloud/GuestLinks.tsx";
+import { SessionControls } from "./components/cloud/SessionControls.tsx";
 import { Account, AuthGate, Enroll, GuestLink } from "./components/cloud/SignIn.tsx";
 import { SessionList } from "./components/SessionList.tsx";
 import { SessionView } from "./components/SessionView.tsx";
@@ -71,8 +71,7 @@ export function App({ transport }: { transport: Transport }) {
   const session = (
     sessionId: string,
     pageId: string | null,
-    extra?: ReactNode,
-    onBack?: () => void,
+    opts: { extra?: ReactNode; onBack?: () => void; showReviewerPill?: boolean } = {},
   ) => (
     <SessionProvider
       key={sessionId}
@@ -81,14 +80,18 @@ export function App({ transport }: { transport: Transport }) {
       pageId={pageId}
       onPageChange={(pid) => openSession(sessionId, pid)}
     >
-      <SessionView onBack={onBack} headerExtra={extra} />
+      <SessionView
+        onBack={opts.onBack}
+        headerExtra={opts.extra}
+        showReviewerPill={opts.showReviewerPill}
+      />
     </SessionProvider>
   );
 
   const cloud = transport.cloud;
   if (!cloud) {
     if (route.kind === "session")
-      return session(route.sessionId, route.pageId, undefined, () => home(null));
+      return session(route.sessionId, route.pageId, { onBack: () => home(null) });
     return <SessionList transport={transport} onOpen={(id) => openSession(id)} />;
   }
 
@@ -107,12 +110,19 @@ export function App({ transport }: { transport: Transport }) {
         if (me.kind !== "user")
           return <div className="pp-empty">Agent tokens have no web view.</div>;
         if (route.kind === "session")
-          return session(
-            route.sessionId,
-            route.pageId,
-            <GuestLinks cloud={cloud} sessionId={route.sessionId} />,
-            () => home(lastGroup),
-          );
+          return session(route.sessionId, route.pageId, {
+            onBack: () => home(lastGroup),
+            showReviewerPill: false,
+            extra: (
+              <SessionControls
+                cloud={cloud}
+                me={me}
+                sessionId={route.sessionId}
+                onAccount={() => go("#/account")}
+                onDeleted={() => home(lastGroup)}
+              />
+            ),
+          });
         if (route.kind === "account")
           return (
             <Account cloud={cloud} me={me} onBack={() => home(lastGroup)} onRenamed={refreshMe} />

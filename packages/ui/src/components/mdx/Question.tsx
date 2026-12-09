@@ -10,7 +10,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import type { Feedback } from "@plan-presenter/protocol";
 import { useSessionOptional } from "../../state.tsx";
-import { reviewerName } from "../SessionView.tsx";
+import { reviewerName } from "../../labels.ts";
 
 export interface QuestionProps {
   id: string;

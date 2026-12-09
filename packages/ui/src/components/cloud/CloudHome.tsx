@@ -64,7 +64,11 @@ export function CloudHome({
 
   const groupName = (id?: string) => groups?.find((g) => g.id === id)?.name ?? id;
   const selected = groups?.find((g) => g.id === group) ?? null;
-  const canManage = selected && (selected.role === "admin" || selected.role === "contributor");
+  const canAuthor =
+    me.isAdmin ||
+    (selected
+      ? selected.role === "admin" || selected.role === "contributor"
+      : (groups?.some((g) => g.role === "admin" || g.role === "contributor") ?? false));
 
   return (
     <div className="pp-shell">
@@ -96,7 +100,9 @@ export function CloudHome({
             <span className="pp-spacer" />
             {selected && (
               <LinkButton onPress={() => onManage(selected.id)}>
-                {canManage ? "Members and agent tokens" : "Members"}
+                {selected.role === "admin" || selected.role === "contributor"
+                  ? "Members and agent tokens"
+                  : "Members"}
               </LinkButton>
             )}
           </div>
@@ -104,14 +110,21 @@ export function CloudHome({
         {selected?.description && <p className="pp-muted">{selected.description}</p>}
         {sessions?.length === 0 && groups && groups.length > 0 && (
           <div className="pp-empty">
-            No sessions yet. An agent with this group's token creates one with{" "}
-            <code>pp new --remote &lt;name&gt; "Title"</code>.
+            {canAuthor ? (
+              <>
+                No sessions yet. An agent with this group's token creates one with{" "}
+                <code>pp new --remote &lt;name&gt; "Title"</code>.
+              </>
+            ) : (
+              "No sessions yet."
+            )}
           </div>
         )}
         {sessions?.map((s) => (
           <SessionCard
             key={s.id}
             session={s}
+            cloud
             group={group ? undefined : groupName(s.group)}
             onOpen={onOpen}
           />

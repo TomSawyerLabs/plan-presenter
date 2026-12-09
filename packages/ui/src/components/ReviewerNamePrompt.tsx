@@ -16,7 +16,7 @@ export function ReviewerNamePrompt({
   onDone: () => void;
   cancellable: boolean;
 }) {
-  const { setReviewerName } = useSession();
+  const { setReviewerName, canModerate } = useSession();
   const [name, setName] = useState(reviewer.name ?? "");
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLInputElement>(null);
@@ -50,8 +50,8 @@ export function ReviewerNamePrompt({
           Who is reviewing?
         </h2>
         <p className="pp-muted pp-small">
-          Your name is attached to every comment you leave, so the author knows who said what. You
-          can only change or delete your own comments.
+          Your name is attached to every comment you leave, so everyone knows who said what.
+          {!canModerate && " You can only change or delete your own comments."}
         </p>
         <input
           ref={ref}

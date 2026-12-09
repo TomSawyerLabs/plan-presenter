@@ -4,6 +4,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { BlockInfo, EmbedItem, FeedbackKind } from "@plan-presenter/protocol";
+import { blockTypeLabel } from "../labels.ts";
 import { useSession } from "../state.tsx";
 
 export interface ComposerTarget {
@@ -48,7 +49,8 @@ export function FeedbackComposer({
   target: ComposerTarget;
   onClose: () => void;
 }) {
-  const { createFeedback, currentPageId } = useSession();
+  const { transport, createFeedback, currentPageId } = useSession();
+  const isCloud = transport.mode === "cloud";
   const [kind, setKind] = useState<FeedbackKind>(target.selection ? "change" : "comment");
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
@@ -100,6 +102,8 @@ export function FeedbackComposer({
         <span className="pp-muted">
           {target.item ? (
             target.item.label
+          ) : isCloud ? (
+            blockTypeLabel(target.block.type)
           ) : (
             <>
               {target.block.type} · line {target.block.line.start}
@@ -136,7 +140,9 @@ export function FeedbackComposer({
           kind === "approve"
             ? "Optional note"
             : kind === "request"
-              ? "What should the agent do next?"
+              ? isCloud
+                ? "What follow-up is needed?"
+                : "What should the agent do next?"
               : "Say what you think…"
         }
         onChange={(e) => setBody(e.target.value)}

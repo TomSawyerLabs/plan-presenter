@@ -90,7 +90,8 @@ export interface PageViewProps {
 }
 
 export function PageView({ onFocusFeedback, focusedBlockId }: PageViewProps) {
-  const { page, feedback, currentPageId, session } = useSession();
+  const { transport, page, feedback, currentPageId, session } = useSession();
+  const isCloud = transport.mode === "cloud";
   // Evaluated module, tagged with the page it came from so a stale one is
   // never rendered for a different page/hash.
   const [evaluated, setEvaluated] = useState<{ key: string; Content: MDXContent } | null>(null);
@@ -340,10 +341,12 @@ export function PageView({ onFocusFeedback, focusedBlockId }: PageViewProps) {
       </div>
       <div ref={containerRef} className="pp-page" onClick={onClick} onMouseUp={onMouseUp}>
         {page.error ? (
-          // The host already reported the compile error to the agent.
+          // The host already reported the compile error as system feedback.
           <div className="pp-render-problem" role="status">
-            <span aria-hidden="true">⚠️</span> This page couldn’t be built. The agent has been
-            notified.
+            <span aria-hidden="true">⚠️</span> This page couldn’t be built.{" "}
+            {!isCloud || session?.agentWaiting
+              ? "The agent has been notified."
+              : "The issue has been logged."}
           </div>
         ) : runError ? (
           <RenderProblem what="page" source="runtime" message={runError} />

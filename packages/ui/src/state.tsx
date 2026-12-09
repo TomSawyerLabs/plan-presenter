@@ -341,12 +341,15 @@ export function SessionProvider({
         setFeedback((prev) => prev.map((x) => (x.id === id ? f : x)));
         return f;
       }),
-      send: guarded("Send to agent", async () => {
-        const r = await transport.send(sessionId);
-        await loadFeedback();
-        await loadSession();
-        return r;
-      }),
+      send: guarded(
+        transport.mode === "cloud" ? "Marking you as done" : "Send to agent",
+        async () => {
+          const r = await transport.send(sessionId);
+          await loadFeedback();
+          await loadSession();
+          return r;
+        },
+      ),
       markSeen: guarded("Mark as read", async () => {
         setSession(await transport.markSeen(sessionId));
       }),

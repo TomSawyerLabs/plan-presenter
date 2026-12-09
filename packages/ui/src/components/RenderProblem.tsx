@@ -44,10 +44,13 @@ export function RenderProblem({
     report({ pageId, blockId: resolvedBlock, block: null, targetId, source, message, detail });
   }, [silent, report, pageId, blockId, targetId, source, message, detail]);
 
+  const isCloud = session?.transport.mode === "cloud";
+  const agentWaiting = session?.session?.agentWaiting === true;
   const className = `pp-render-problem${inline ? " pp-render-problem-inline" : ""}`;
   const body = (
     <>
-      <span aria-hidden="true">⚠️</span> Couldn’t render this {what}. The agent has been notified.
+      <span aria-hidden="true">⚠️</span> Couldn’t render this {what}.{" "}
+      {!isCloud || agentWaiting ? "The agent has been notified." : "The issue has been logged."}
     </>
   );
   return inline ? (
