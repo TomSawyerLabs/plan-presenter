@@ -9,6 +9,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -137,21 +138,25 @@ export function SessionProvider({
     pageIdRef.current = currentPageId;
   }, [currentPageId]);
 
-  const setCurrentPage = useCallback(
-    (id: string) => {
-      setUncontrolledPage(id);
-      onPageChange?.(id);
-    },
-    [onPageChange],
-  );
+  // Callers often pass these inline. Read them through refs so a new identity
+  // doesn't rebuild `refresh` and re-run the live-events effect, which would
+  // drop and reopen the socket (flashing "Connection lost") on every page switch.
+  const onPageChangeRef = useRef(onPageChange);
+  const onErrorRef = useRef(onError);
+  useLayoutEffect(() => {
+    onPageChangeRef.current = onPageChange;
+    onErrorRef.current = onError;
+  });
 
-  const fail = useCallback(
-    (err: unknown) => {
-      setError(err instanceof Error ? err.message : String(err));
-      onError?.(err);
-    },
-    [onError],
-  );
+  const setCurrentPage = useCallback((id: string) => {
+    setUncontrolledPage(id);
+    onPageChangeRef.current?.(id);
+  }, []);
+
+  const fail = useCallback((err: unknown) => {
+    setError(err instanceof Error ? err.message : String(err));
+    onErrorRef.current?.(err);
+  }, []);
 
   const loadSession = useCallback(async () => {
     const s = await transport.getSession(sessionId);
