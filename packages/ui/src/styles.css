@@ -788,6 +788,16 @@ textarea {
 .pp-question-text {
   margin-bottom: 8px;
 }
+.pp-question-others {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--pp-border);
+  display: grid;
+  gap: 4px;
+}
+.pp-question-other-list {
+  gap: 2px;
+}
 
 /* --------------------------------------------------------------- composer */
 .pp-composer {

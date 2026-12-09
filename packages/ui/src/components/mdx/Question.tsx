@@ -1,14 +1,16 @@
 /**
  * <Question id="db" options={["Postgres", "SQLite"]}>Which store?</Question>
  *
- * An inline prompt from the agent to the human. The answer is stored as
- * feedback of kind `answer` with `anchor.targetId = id`, so `pp feedback`
- * returns it alongside everything else. Supports single/multiple choice and
- * an optional free-text field.
+ * An inline prompt from the agent to the human(s). Each reviewer's answer is
+ * stored as feedback of kind `answer` with `anchor.targetId = id`, so
+ * `pp feedback` returns everyone's responses alongside other feedback.
+ * Supports single/multiple choice and an optional free-text field.
  */
 
 import { useMemo, useState, type ReactNode } from "react";
+import type { Feedback } from "@plan-presenter/protocol";
 import { useSessionOptional } from "../../state.tsx";
+import { reviewerName } from "../SessionView.tsx";
 
 export interface QuestionProps {
   id: string;
@@ -26,6 +28,31 @@ interface AnswerData {
   text: string;
 }
 
+const OWNER_KEY = "__owner__";
+
+/**
+ * Split a question's answers into the current viewer's own answer and everyone
+ * else's (newest per person, so legacy duplicates don't double-display).
+ */
+export function partitionAnswers(
+  feedback: readonly Feedback[],
+  questionId: string,
+  viewerId: string | null,
+): { mine: Feedback | null; others: Feedback[] } {
+  const byPerson = new Map<string, Feedback>();
+  for (const f of feedback) {
+    if (f.kind !== "answer" || f.anchor.targetId !== questionId) continue;
+    const key = f.reviewer?.id ?? OWNER_KEY;
+    const prev = byPerson.get(key);
+    if (!prev || f.createdAt > prev.createdAt) byPerson.set(key, f);
+  }
+  const myKey = viewerId ?? OWNER_KEY;
+  const mine = byPerson.get(myKey) ?? null;
+  byPerson.delete(myKey);
+  const others = [...byPerson.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return { mine, others };
+}
+
 export function Question(props: QuestionProps) {
   const {
     id,
@@ -40,25 +67,29 @@ export function Question(props: QuestionProps) {
     Object.entries(props).filter(([k]) => k.startsWith("data-")),
   );
 
-  const existing = useMemo(
-    () =>
-      session?.feedback
-        .filter((f) => f.kind === "answer" && f.anchor.targetId === id)
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null,
-    [session?.feedback, id],
+  const viewerId = session?.reviewer?.id ?? null;
+  const { mine, others } = useMemo(
+    () => partitionAnswers(session?.feedback ?? [], id, viewerId),
+    [session?.feedback, id, viewerId],
   );
-  const existingData = (existing?.data as AnswerData | undefined) ?? null;
+  const mineData = (mine?.data as AnswerData | undefined) ?? null;
 
-  const [selected, setSelected] = useState<string[]>(existingData?.selected ?? []);
-  const [free, setFree] = useState(existingData?.text ?? "");
+  const [selected, setSelected] = useState<string[]>(mineData?.selected ?? []);
+  const [free, setFree] = useState(mineData?.text ?? "");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [editing, setEditing] = useState(!existing);
+  const [editing, setEditing] = useState(false);
 
   const toggle = (opt: string) => {
     setSelected((prev) =>
       multiple ? (prev.includes(opt) ? prev.filter((o) => o !== opt) : [...prev, opt]) : [opt],
     );
+  };
+
+  const startEdit = () => {
+    setSelected(mineData?.selected ?? []);
+    setFree(mineData?.text ?? "");
+    setEditing(true);
   };
 
   const submit = async () => {
@@ -69,24 +100,23 @@ export function Question(props: QuestionProps) {
       const body = [selected.length ? selected.join(", ") : null, free.trim() || null]
         .filter(Boolean)
         .join(" - ");
-      if (existing && existing.batch === null) {
-        await session.updateFeedback(existing.id, { body });
-        // data isn't patchable through UpdateFeedback; recreate for a clean record
-        await session.deleteFeedback(existing.id);
+      if (mine) {
+        await session.updateFeedback(mine.id, { body, data });
+      } else {
+        await session.createFeedback({
+          kind: "answer",
+          author: "human",
+          body,
+          data,
+          anchor: {
+            pageId: session.currentPageId,
+            blockId: (props["data-pp-block"] as string | undefined) ?? null,
+            block: null,
+            selection: null,
+            targetId: id,
+          },
+        });
       }
-      await session.createFeedback({
-        kind: "answer",
-        author: "human",
-        body,
-        data,
-        anchor: {
-          pageId: session.currentPageId,
-          blockId: (props["data-pp-block"] as string | undefined) ?? null,
-          block: null,
-          selection: null,
-          targetId: id,
-        },
-      });
       setSaved(true);
       setEditing(false);
       setTimeout(() => setSaved(false), 2500);
@@ -97,7 +127,7 @@ export function Question(props: QuestionProps) {
     }
   };
 
-  const answered = existing && !editing;
+  const answered = mine !== null && !editing;
 
   return (
     <div
@@ -111,11 +141,12 @@ export function Question(props: QuestionProps) {
       </div>
       {answered ? (
         <div className="pp-question-answer">
-          <span className="pp-muted">Answered: </span>
-          <strong>{existing.body || "(no text)"}</strong>{" "}
-          <button type="button" className="pp-link-button" onClick={() => setEditing(true)}>
+          <span className="pp-muted">{others.length > 0 ? "Your answer: " : "Answered: "}</span>
+          <strong>{mine.body || "(no text)"}</strong>{" "}
+          <button type="button" className="pp-link-button" onClick={startEdit}>
             Change
           </button>
+          {saved && <span className="pp-status-ok"> Saved</span>}
         </div>
       ) : (
         <>
@@ -150,9 +181,9 @@ export function Question(props: QuestionProps) {
               disabled={busy || (!selected.length && !free.trim())}
               onClick={submit}
             >
-              {existing ? "Update answer" : "Answer"}
+              {mine ? "Update answer" : "Answer"}
             </button>
-            {existing && (
+            {mine && (
               <button type="button" className="pp-link-button" onClick={() => setEditing(false)}>
                 Cancel
               </button>
@@ -160,6 +191,19 @@ export function Question(props: QuestionProps) {
             {saved && <span className="pp-status-ok">Saved</span>}
           </div>
         </>
+      )}
+      {others.length > 0 && (
+        <div className="pp-question-others">
+          <div className="pp-muted pp-small">{mine ? "Other answers:" : "Answers so far:"}</div>
+          <ul className="pp-plain-list pp-question-other-list">
+            {others.map((o) => (
+              <li key={o.id} className="pp-small">
+                <strong>{o.reviewer ? reviewerName(o.reviewer) : "Owner"}:</strong>{" "}
+                {o.body || "(no text)"}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </div>
   );
