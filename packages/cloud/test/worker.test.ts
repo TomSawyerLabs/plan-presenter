@@ -356,7 +356,10 @@ describe("a session, end to end", () => {
 
     await runDurableObjectAlarm(env.SESSIONS.get(env.SESSIONS.idFromName("s1")));
     const list = await rev.json<SessionSummary[]>("/api/sessions");
-    expect(list.map((s) => [s.id, s.group, s.status])).toEqual([["s1", "team", "reviewed"]]);
+    // A reviewer submitting does not flip the shared session's status for everyone else.
+    expect(list.map((s) => [s.id, s.group, s.status, s.openFeedback])).toEqual([
+      ["s1", "team", "drafting", 2],
+    ]);
     expect(await out.json<SessionSummary[]>("/api/sessions")).toEqual([]);
   });
 

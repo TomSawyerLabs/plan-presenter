@@ -246,9 +246,15 @@ export class SessionStore<B extends SessionBackend = SessionBackend> {
   /**
    * The reviewer record for a signed-in viewer (cloud), created on first
    * visit without a token: identity comes from the sign-in, not a link. Marks
-   * them seen and keeps the name current, so `pp reviewers` shows who looked.
+   * them seen, keeps the name current (including on their existing feedback),
+   * and records an initial diff baseline on first non-empty visit so later
+   * edits show up as updated even if they never pressed "done".
    */
-  ensureReviewer(id: string, viewer: Viewer): Promise<Reviewer> {
+  async ensureReviewer(id: string, viewer: Viewer): Promise<Reviewer> {
+    const key = viewerKey(viewer);
+    const hasBaseline = (await this.readBaselineFile(id)).viewers[key] !== undefined;
+    // Compiling pages may take the lock (render-error bookkeeping), so snapshot first.
+    const snapshot = hasBaseline ? null : await this.snapshotBlocks(id);
     return this.locked(id, async () => {
       const m = await this.readManifest(id);
       const ts = now();
@@ -257,9 +263,18 @@ export class SessionStore<B extends SessionBackend = SessionBackend> {
         r = { id: viewer.id, createdAt: ts };
         m.reviewers.push(r);
       }
+      const renamed = viewer.name !== undefined && r.name !== viewer.name;
       if (viewer.name !== undefined) r.name = viewer.name;
       r.lastSeenAt = ts;
       await this.writeManifest(m);
+      if (renamed) await this.renameInFeedbackUnlocked(id, viewer.id, reviewerRef(r));
+      if (
+        snapshot &&
+        Object.keys(snapshot.pages).length > 0 &&
+        (await this.readBaselineFile(id)).viewers[key] === undefined
+      ) {
+        await this.writeBaselineUnlocked(id, key, snapshot);
+      }
       return r;
     });
   }
@@ -295,23 +310,31 @@ export class SessionStore<B extends SessionBackend = SessionBackend> {
       r.name = patch.name;
       m.updatedAt = now();
       await this.writeManifest(m);
-      const file = await this.readFeedbackFile(id);
-      let changed = false;
-      for (const f of file.items) {
-        if (f.reviewer?.id === reviewerId) {
-          f.reviewer = reviewerRef(r);
-          changed = true;
-        }
-        for (const rep of f.replies) {
-          if (rep.reviewer?.id === reviewerId) {
-            rep.reviewer = reviewerRef(r);
-            changed = true;
-          }
-        }
-      }
-      if (changed) await this.writeFeedbackFile(id, file);
+      await this.renameInFeedbackUnlocked(id, reviewerId, reviewerRef(r));
       return r;
     });
+  }
+
+  private async renameInFeedbackUnlocked(
+    id: string,
+    reviewerId: string,
+    ref: ReviewerRef,
+  ): Promise<void> {
+    const file = await this.readFeedbackFile(id);
+    let changed = false;
+    for (const f of file.items) {
+      if (f.reviewer?.id === reviewerId) {
+        f.reviewer = ref;
+        changed = true;
+      }
+      for (const rep of f.replies) {
+        if (rep.reviewer?.id === reviewerId) {
+          rep.reviewer = ref;
+          changed = true;
+        }
+      }
+    }
+    if (changed) await this.writeFeedbackFile(id, file);
   }
 
   /** Record that a reviewer opened their link (writes only lastSeenAt). */
@@ -638,6 +661,7 @@ export class SessionStore<B extends SessionBackend = SessionBackend> {
     if (patch.body !== undefined) item.body = patch.body;
     if (patch.kind !== undefined) item.kind = patch.kind;
     if (patch.status !== undefined) item.status = patch.status;
+    if (patch.data !== undefined) item.data = patch.data;
     item.updatedAt = now();
     await this.writeFeedbackFile(id, file);
     await this.touch(id, reviewer && { reviewerId: reviewer.id });
@@ -717,7 +741,10 @@ export class SessionStore<B extends SessionBackend = SessionBackend> {
       for (const f of pending) f.batch = batch;
       file.lastBatch = batch;
       await this.writeFeedbackFile(id, file);
-      await this.applySessionPatch(id, { status: "reviewed" });
+      // Only the solo owner path flips the whole session to `reviewed`; in
+      // multi-user reviews, one reviewer finishing shouldn't change the
+      // session status for everyone else.
+      if (!reviewer) await this.applySessionPatch(id, { status: "reviewed" });
       if (reviewer) await this.touch(id, { reviewerId: reviewer.id, submitted: true });
       return { batch, items: pending };
     });

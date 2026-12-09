@@ -344,6 +344,7 @@ export const UpdateFeedback = z.object({
   body: z.string().optional(),
   kind: FeedbackKind.optional(),
   status: FeedbackStatus.optional(),
+  data: z.unknown().optional(),
 });
 export type UpdateFeedback = z.infer<typeof UpdateFeedback>;
 

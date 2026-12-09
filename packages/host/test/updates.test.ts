@@ -163,6 +163,20 @@ describe("changes since the viewer last sent", () => {
     expect((await pageSummary("plan", chris)).changedBlocks).toEqual([]);
   });
 
+  test("signed-in viewers get an initial baseline on first visit, without overwriting it later", async () => {
+    const ana = { id: "u_ana", name: "Ana" };
+    await store.ensureReviewer("s", ana);
+    expect((await pageSummary("plan", ana)).changedBlocks).toEqual([]);
+
+    await store.writePage("s", "plan", PAGE.replace("SQLite", "Postgres"));
+    // Visiting again does not wipe out unread highlights.
+    await store.ensureReviewer("s", ana);
+    expect((await pageSummary("plan", ana)).changedBlocks.length).toBeGreaterThan(0);
+
+    await store.markSeen("s", ana);
+    expect((await pageSummary("plan", ana)).changedBlocks).toEqual([]);
+  });
+
   test("a corrupt baseline.json means nothing is highlighted, not an error", async () => {
     await store.sendBatch("s");
     await Bun.write(join(root, "s", "baseline.json"), "{not json");

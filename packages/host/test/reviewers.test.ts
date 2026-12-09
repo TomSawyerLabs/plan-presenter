@@ -102,7 +102,8 @@ describe("reviewers in the store", () => {
     expect(item!.replies[0]!.reviewer).toEqual({ id: r.id, name: "Chris" });
   });
 
-  test("send batches only the reviewer's items and marks them submitted", async () => {
+  test("send batches only the reviewer's items, marks them submitted, and leaves session status alone", async () => {
+    await store.updateSession("s", { status: "awaiting-review" });
     const chris = await store.createReviewer("s", { name: "Chris" });
     const dana = await store.createReviewer("s", { name: "Dana" });
     const c = await store.createFeedback("s", comment("c"), chris);
@@ -112,6 +113,8 @@ describe("reviewers in the store", () => {
     const sent = await store.sendBatch("s", chris);
     expect(sent.batch).toBe(1);
     expect(sent.items.map((f) => f.id)).toEqual([c.id]);
+    // One reviewer sending does not flip the session away from awaiting-review for others.
+    expect((await store.readManifest("s")).status).toBe("awaiting-review");
     const after = await store.listFeedback("s");
     expect(after.find((f) => f.id === d.id)!.batch).toBeNull();
     expect(after.find((f) => f.id === o.id)!.batch).toBeNull();
@@ -119,29 +122,44 @@ describe("reviewers in the store", () => {
     expect(reviewers.find((r) => r.id === chris.id)!.submittedAt).toBeDefined();
     expect(reviewers.find((r) => r.id === dana.id)!.submittedAt).toBeUndefined();
 
-    // Owner path still sweeps everything that is left.
+    // Owner path still sweeps everything that is left and flips status to reviewed.
     const all = await store.sendBatch("s");
     expect(all.items.map((f) => f.id).sort()).toEqual([d.id, o.id].sort());
+    expect((await store.readManifest("s")).status).toBe("reviewed");
 
     const done = await store.submitReview("s", dana.id);
     expect(done.submittedAt).toBeDefined();
   });
 
-  test("signed-in viewers: recorded without a token; moderators may touch anyone's items", async () => {
+  test("signed-in viewers: recorded without a token; renames propagate; moderators may touch anyone's items", async () => {
     const ana = { id: "u_ana", name: "Ana" };
     const mod = { id: "u_mod", name: "Mo", moderator: true };
     const r = await store.ensureReviewer("s", ana);
     expect(r.token).toBeUndefined();
     expect(r.lastSeenAt).toBeDefined();
+    const item = await store.createFeedback("s", comment("mine"), ana);
+    expect(item.reviewer).toEqual({ id: "u_ana", name: "Ana" });
+    await store.addReply("s", item.id, "human", "follow up", ana);
+
     await store.ensureReviewer("s", { ...ana, name: "Ana B" });
     const list = await store.listReviewers("s");
     expect(list).toHaveLength(1);
     expect(list[0]!.name).toBe("Ana B");
+    const [afterRename] = await store.listFeedback("s");
+    expect(afterRename!.reviewer).toEqual({ id: "u_ana", name: "Ana B" });
+    expect(afterRename!.replies[0]!.reviewer).toEqual({ id: "u_ana", name: "Ana B" });
     // A token-less record never matches a token lookup.
     expect(await store.findReviewerByToken("s", "undefined")).toBeNull();
 
-    const item = await store.createFeedback("s", comment("mine"), ana);
-    expect(item.reviewer).toEqual({ id: "u_ana", name: "Ana" });
+    // Updating data (used by <Question> answers) works in place.
+    const patched = await store.updateFeedback(
+      "s",
+      item.id,
+      { body: "Postgres", data: { selected: ["Postgres"], text: "" } },
+      ana,
+    );
+    expect(patched.data).toEqual({ selected: ["Postgres"], text: "" });
+
     await expect(
       store.updateFeedback("s", item.id, { body: "x" }, { id: "u_other" }),
     ).rejects.toBeInstanceOf(Forbidden);
