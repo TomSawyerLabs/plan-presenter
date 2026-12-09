@@ -45,9 +45,18 @@ function parseHash(): Route {
 
 export function App({ transport }: { transport: Transport }) {
   const [route, setRoute] = useState<Route>(parseHash);
+  // Remember the group filter when diving into a session so Back restores it.
+  const [lastGroup, setLastGroup] = useState<string | null>(() => {
+    const initial = parseHash();
+    return initial.kind === "home" || initial.kind === "manage" ? initial.group : null;
+  });
 
   useEffect(() => {
-    const onHash = () => setRoute(parseHash());
+    const onHash = () => {
+      const next = parseHash();
+      setRoute(next);
+      if (next.kind === "home" || next.kind === "manage") setLastGroup(next.group);
+    };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
@@ -59,7 +68,12 @@ export function App({ transport }: { transport: Transport }) {
     go(`#/s/${encodeURIComponent(id)}${pageId ? `/${encodeURIComponent(pageId)}` : ""}`);
   const home = (group: string | null) => go(group ? `#/g/${encodeURIComponent(group)}` : "#/");
 
-  const session = (sessionId: string, pageId: string | null, extra?: ReactNode, back = true) => (
+  const session = (
+    sessionId: string,
+    pageId: string | null,
+    extra?: ReactNode,
+    onBack?: () => void,
+  ) => (
     <SessionProvider
       key={sessionId}
       transport={transport}
@@ -67,13 +81,14 @@ export function App({ transport }: { transport: Transport }) {
       pageId={pageId}
       onPageChange={(pid) => openSession(sessionId, pid)}
     >
-      <SessionView onBack={back ? () => home(null) : undefined} headerExtra={extra} />
+      <SessionView onBack={onBack} headerExtra={extra} />
     </SessionProvider>
   );
 
   const cloud = transport.cloud;
   if (!cloud) {
-    if (route.kind === "session") return session(route.sessionId, route.pageId);
+    if (route.kind === "session")
+      return session(route.sessionId, route.pageId, undefined, () => home(null));
     return <SessionList transport={transport} onOpen={(id) => openSession(id)} />;
   }
 
@@ -82,12 +97,12 @@ export function App({ transport }: { transport: Transport }) {
 
   return (
     <AuthGate cloud={cloud}>
-      {(me) => {
+      {(me, refreshMe) => {
         // A guest sees their one session and nothing else.
         if (me.kind === "guest") {
           if (route.kind !== "session" || route.sessionId !== me.sessionId)
-            return session(me.sessionId, null, undefined, false);
-          return session(route.sessionId, route.pageId, undefined, false);
+            return session(me.sessionId, null);
+          return session(route.sessionId, route.pageId);
         }
         if (me.kind !== "user")
           return <div className="pp-empty">Agent tokens have no web view.</div>;
@@ -96,9 +111,12 @@ export function App({ transport }: { transport: Transport }) {
             route.sessionId,
             route.pageId,
             <GuestLinks cloud={cloud} sessionId={route.sessionId} />,
+            () => home(lastGroup),
           );
         if (route.kind === "account")
-          return <Account cloud={cloud} me={me} onBack={() => home(null)} />;
+          return (
+            <Account cloud={cloud} me={me} onBack={() => home(lastGroup)} onRenamed={refreshMe} />
+          );
         if (route.kind === "manage")
           return (
             <GroupView

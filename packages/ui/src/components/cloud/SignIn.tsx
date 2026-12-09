@@ -93,7 +93,7 @@ export function AuthGate({
   children,
 }: {
   cloud: CloudApi;
-  children: (me: CloudMe) => ReactNode;
+  children: (me: CloudMe, refreshMe: () => Promise<void>) => ReactNode;
 }) {
   const [state, setState] = useState<GateState>("checking");
   const [me, setMe] = useState<CloudMe | null>(null);
@@ -126,7 +126,7 @@ export function AuthGate({
   if (state === "checking") return <div className="pp-empty">Loading…</div>;
   if (state === "setup") return <Setup cloud={cloud} onDone={check} />;
   if (state === "out" || !me) return <SignInScreen cloud={cloud} onDone={check} />;
-  return <>{children(me)}</>;
+  return <>{children(me, check)}</>;
 }
 
 function SignInScreen({ cloud, onDone }: { cloud: CloudApi; onDone: () => void }) {
@@ -269,13 +269,16 @@ export function Account({
   cloud,
   me,
   onBack,
+  onRenamed,
 }: {
   cloud: CloudApi;
   me: Extract<CloudMe, { kind: "user" }>;
   onBack: () => void;
+  onRenamed?: () => Promise<void>;
 }) {
   const [passkeys, setPasskeys] = useState<Passkey[] | null>(null);
   const [name, setName] = useState(me.name);
+  const [nameSaved, setNameSaved] = useState(false);
   const [label, setLabel] = useState("");
   const action = useAction();
 
@@ -333,10 +336,18 @@ export function Account({
             />
             <ActionButton
               disabled={action.busy || !name.trim() || name.trim() === me.name}
-              onPress={() => action.run(() => cloud.setMyName(name.trim()))}
+              onPress={() =>
+                action.run(async () => {
+                  await cloud.setMyName(name.trim());
+                  await onRenamed?.();
+                  setNameSaved(true);
+                  setTimeout(() => setNameSaved(false), 2500);
+                })
+              }
             >
               Save
             </ActionButton>
+            {nameSaved && <span className="pp-status-ok">Saved</span>}
           </div>
         </section>
         <section className="pp-card">

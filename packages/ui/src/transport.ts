@@ -122,7 +122,9 @@ export interface CloudApi {
   listTokens(groupId: string): Promise<AgentToken[]>;
   createToken(groupId: string, name: string): Promise<CreatedAgentToken>;
   revokeToken(groupId: string, tokenId: string): Promise<void>;
+  // ----------------------------------------------------------- sessions
   listSessions(groupId?: string): Promise<SessionSummary[]>;
+  deleteSession(sessionId: string): Promise<void>;
   listGuests(sessionId: string): Promise<Guest[]>;
   createGuest(sessionId: string, name: string): Promise<CreatedGuest>;
   revokeGuest(sessionId: string, guestId: string): Promise<void>;
@@ -165,6 +167,8 @@ interface Socket {
 
 export class HttpTransport implements Transport {
   readonly mode: "local" | "cloud" = "local";
+  /** Local hosts poll /api/health to detect a hung process; cloud relies on the edge socket. */
+  protected readonly useHeartbeat: boolean = true;
   protected base: string;
   private reviewerToken: string | undefined;
   private sockets = new Map<string, Socket>();
@@ -196,7 +200,9 @@ export class HttpTransport implements Transport {
       // Network-level failure (host down, DNS, CORS): status 0 so callers can
       // tell "unreachable" apart from an application error.
       this.setConnected(false);
-      throw new TransportError(`the host cannot be reached (${(err as Error).message})`, 0);
+      const unreachable =
+        this.mode === "cloud" ? "could not reach the server" : "the host cannot be reached";
+      throw new TransportError(`${unreachable} (${(err as Error).message})`, 0);
     }
     if (res.status === 401) {
       this.signedOut(path);
@@ -354,7 +360,7 @@ export class HttpTransport implements Transport {
    * a failed check drops the sockets, which triggers the reconnect loop.
    */
   private startHeartbeat() {
-    if (this.heartbeat) return;
+    if (!this.useHeartbeat || this.heartbeat) return;
     this.heartbeat = setInterval(() => void this.checkHealth(), HEARTBEAT_MS);
     document.addEventListener("visibilitychange", this.onVisible);
   }
@@ -429,6 +435,7 @@ export class HttpTransport implements Transport {
  */
 export class CloudTransport extends HttpTransport implements CloudApi {
   override readonly mode = "cloud" as const;
+  protected override readonly useHeartbeat = false;
   readonly cloud: CloudApi = this;
   private signedOutListeners = new Set<() => void>();
 
@@ -571,6 +578,9 @@ export class CloudTransport extends HttpTransport implements CloudApi {
   // ----------------------------------------------------------- sessions
   override listSessions(groupId?: string) {
     return this.req<SessionSummary[]>(`/api/sessions${groupId ? `?group=${enc(groupId)}` : ""}`);
+  }
+  async deleteSession(sessionId: string) {
+    await this.req(`/api/sessions/${enc(sessionId)}`, { method: "DELETE" });
   }
   listGuests(sessionId: string) {
     return this.req<Guest[]>(`/api/sessions/${enc(sessionId)}/guests`);

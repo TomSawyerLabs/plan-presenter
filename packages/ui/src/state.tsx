@@ -23,6 +23,7 @@ import type {
   ReviewerMe,
   SessionSummary,
   UpdateFeedback,
+  UpdateSession,
 } from "@plan-presenter/protocol";
 import { TransportError, type Transport } from "./transport.ts";
 
@@ -39,6 +40,7 @@ export interface SessionState {
   /** Bumped whenever an asset in the session changes; media components re-fetch. */
   assetVersion: number;
   setCurrentPage: (pageId: string) => void;
+  updateSession: (patch: UpdateSession) => Promise<SessionSummary>;
   createFeedback: (input: CreateFeedback) => Promise<Feedback>;
   updateFeedback: (id: string, patch: UpdateFeedback) => Promise<Feedback>;
   deleteFeedback: (id: string) => Promise<void>;
@@ -293,11 +295,11 @@ export function SessionProvider({
           setNotice(null);
           return r;
         } catch (err) {
-          setNotice(`${what} was NOT saved: ${describeError(err)}`);
+          setNotice(`${what} was NOT saved: ${describeError(err, transport.mode === "cloud")}`);
           throw err;
         }
       },
-    [],
+    [transport.mode],
   );
 
   const value = useMemo<SessionState>(
@@ -315,6 +317,11 @@ export function SessionProvider({
       setCurrentPage,
       notice,
       dismissNotice: () => setNotice(null),
+      updateSession: guarded("The session update", async (patch) => {
+        const s = await transport.updateSession(sessionId, patch);
+        setSession(s);
+        return s;
+      }),
       createFeedback: guarded("Your feedback", async (input) => {
         const f = await transport.createFeedback(sessionId, input);
         setFeedback((prev) => (prev.some((x) => x.id === f.id) ? prev : [...prev, f]));
@@ -395,9 +402,10 @@ export function SessionProvider({
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
-function describeError(err: unknown): string {
+function describeError(err: unknown, cloud: boolean): string {
   if (err instanceof TransportError) {
-    if (err.status === 0) return "the host cannot be reached";
+    if (err.status === 0)
+      return cloud ? "could not reach the server" : "the host cannot be reached";
     return err.message;
   }
   return err instanceof Error ? err.message : String(err);
