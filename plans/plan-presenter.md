@@ -285,6 +285,11 @@ Designed so the UI + host packages can later be embedded natively in t3code.
   per-OS installers and a service-aware updater. User-scope autostart is the cheaper step if
   wanted. Remote agents (other machines) need a configured host URL, a no-spawn ensureHost,
   and the auth token first.
+- 2026-12-08: v0.4.0 released on the user's "publish please": version bump d7ce3e5 (cloud
+  hosting, multi-user review UX, level-triggered delivery), CI green, Workers Builds deployed
+  it (`plans.isozilla.com/api/health` reports 0.4.0, same UI bundle hash as the local build),
+  tag `v0.4.0` pushed, release.yml run 48207232965. Dev skill on this machine reinstalled
+  (0.4.0) and the idle local host restarted onto the new code.
 
 ## Open questions for the user
 
