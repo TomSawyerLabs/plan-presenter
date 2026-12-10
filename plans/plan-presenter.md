@@ -290,6 +290,12 @@ Designed so the UI + host packages can later be embedded natively in t3code.
   it (`plans.isozilla.com/api/health` reports 0.4.0, same UI bundle hash as the local build),
   tag `v0.4.0` pushed, release.yml run 48207232965. Dev skill on this machine reinstalled
   (0.4.0) and the idle local host restarted onto the new code.
+- 2026-12-10: "I'm done reviewing" removed in both modes (user: "superfluous"), with the
+  `/reviewers/:rid/submit` route, `reviewer.submitted`, and `submittedAt` (d588fd0). User
+  chose "each comment at once" over a quiet-period batch: the cloud DO passes
+  `deliverEachComment`, so every human comment, reworded comment or answer, and reply (whole
+  thread) gets its own batch and wakes `pp wait`; resolving does not. Local keeps "Send to
+  agent". Not pushed yet (push deploys plans.isozilla.com).
 
 ## Open questions for the user
 
