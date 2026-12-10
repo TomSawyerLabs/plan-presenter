@@ -295,7 +295,9 @@ Designed so the UI + host packages can later be embedded natively in t3code.
   chose "each comment at once" over a quiet-period batch: the cloud DO passes
   `deliverEachComment`, so every human comment, reworded comment or answer, and reply (whole
   thread) gets its own batch and wakes `pp wait`; resolving does not. Local keeps "Send to
-  agent". Not pushed yet (push deploys plans.isozilla.com).
+  agent". Released as v0.4.1 on the user's "yes" (bump d30c52d, CI green, prod
+  `/api/health` 0.4.1 with no done button in the live bundle, release run 48673785804 green,
+  27 assets, latest manifest 0.4.1).
 
 ## Open questions for the user
 
