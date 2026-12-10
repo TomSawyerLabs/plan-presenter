@@ -88,6 +88,7 @@ export class SessionObject extends DurableObject<Env> {
           return viewer ? this.store.ensureReviewer(id, viewer) : null;
         },
         onSessionChanged: () => this.scheduleSync(),
+        deliverEachComment: true,
       }),
     );
   }

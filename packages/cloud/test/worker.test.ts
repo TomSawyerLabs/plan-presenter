@@ -341,22 +341,68 @@ describe("a session, end to end", () => {
     ).toBe(403);
   });
 
-  it("send reaches the agent's wait, and the list is served from D1", async () => {
-    const pending = agent.json<{
+  it("each comment, edit, and reply reaches the agent's wait; the list is served from D1", async () => {
+    type Woke = {
       timedOut: boolean;
-      event: { type: string; batch?: number } | null;
-    }>("/api/sessions/s1/wait?timeout=5000");
-    await new Promise((r) => setTimeout(r, 50));
-    const sent = await rev.post<{ batch: number; items: Feedback[] }>("/api/sessions/s1/send");
-    // Everything the reviewer left goes in their batch, including the nit a
-    // contributor already resolved; the contributor's own comment does not.
-    expect(sent.items.map((f) => f.body)).toEqual(["Postgres, please", "nit"]);
-    const woke = await pending;
-    expect(woke.event).toMatchObject({ type: "feedback.batch", batch: sent.batch });
+      pending: boolean;
+      event: { type: string; batch?: number; reviewer?: { name?: string } } | null;
+    };
+    const batchBodies = async (batch: number) =>
+      (await agent.json<Feedback[]>(`/api/sessions/s1/feedback?batch=${batch}`)).map((f) => f.body);
+
+    // Comments left while no agent waited are held, oldest first, one per comment.
+    const held = await agent.json<Woke>("/api/sessions/s1/wait?timeout=5000");
+    expect(held).toMatchObject({ timedOut: false, pending: true });
+    expect(held.event).toMatchObject({ type: "feedback.batch", reviewer: { name: "Rev" } });
+    expect(await batchBodies(held.event!.batch!)).toEqual(["Postgres, please"]);
+    await agent.post("/api/sessions/s1/delivered", { through: 1_000 });
+
+    const items = await agent.json<Feedback[]>("/api/sessions/s1/feedback");
+    const mine = items.find((f) => f.body === "Postgres, please")!;
+    const wake = async (act: () => Promise<unknown>) => {
+      const waiting = agent.json<Woke>("/api/sessions/s1/wait?timeout=5000");
+      await new Promise((r) => setTimeout(r, 50));
+      await act();
+      const woke = await waiting;
+      expect(woke).toMatchObject({ timedOut: false, pending: false });
+      expect(woke.event).toMatchObject({ type: "feedback.batch", reviewer: { name: "Rev" } });
+      await agent.post("/api/sessions/s1/delivered", { through: woke.event!.batch });
+      return woke.event!.batch!;
+    };
+
+    // A reply sends the whole thread again.
+    const replied = await wake(() =>
+      rev.post(`/api/sessions/s1/feedback/${mine.id}/replies`, {
+        author: "human",
+        body: "or MySQL",
+      }),
+    );
+    const [thread] = await agent.json<Feedback[]>(`/api/sessions/s1/feedback?batch=${replied}`);
+    expect(thread?.replies.map((r) => r.body)).toEqual(["or MySQL"]);
+
+    // Rewording a comment sends it again with its new text.
+    const edited = await wake(() =>
+      rev.json(`/api/sessions/s1/feedback/${mine.id}`, {
+        method: "PATCH",
+        json: { body: "Postgres, definitely" },
+      }),
+    );
+    expect(await batchBodies(edited)).toEqual(["Postgres, definitely"]);
+
+    // Resolving is not a comment: nothing new for the agent.
+    await con.json(`/api/sessions/s1/feedback/${mine.id}`, {
+      method: "PATCH",
+      json: { status: "resolved" },
+    });
+    expect((await agent.json<Woke>("/api/sessions/s1/wait?timeout=100")).timedOut).toBe(true);
+    await con.json(`/api/sessions/s1/feedback/${mine.id}`, {
+      method: "PATCH",
+      json: { status: "open" },
+    });
 
     await runDurableObjectAlarm(env.SESSIONS.get(env.SESSIONS.idFromName("s1")));
     const list = await rev.json<SessionSummary[]>("/api/sessions");
-    // A reviewer submitting does not flip the shared session's status for everyone else.
+    // Reviewers commenting do not flip the shared session's status for everyone else.
     expect(list.map((s) => [s.id, s.group, s.status, s.openFeedback])).toEqual([
       ["s1", "team", "drafting", 2],
     ]);

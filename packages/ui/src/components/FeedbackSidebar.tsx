@@ -1,12 +1,10 @@
 /**
- * Right-hand panel: feedback grouped by page, reviewer status & filters, and
- * review completion.
+ * Right-hand panel: feedback grouped by page, who is reviewing, and filters.
  *
- * - Local host: keeps the solo "Send to agent" outbox flow (batches pending
- *   comments and shows whether the local agent has picked them up).
- * - Cloud instance: comments save and appear for everyone immediately, so
- *   there is no "Send to agent" button — just "I'm done reviewing" to signal
- *   completion (and wake any waiting agent) plus reviewer visibility.
+ * - Local host: the "Send to agent" outbox (batches pending comments and
+ *   shows whether the local agent has picked them up).
+ * - Cloud instance: no button. Comments are shared with everyone the moment
+ *   they are saved, and the instance hands each one to a waiting agent then.
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -24,8 +22,7 @@ export interface FeedbackSidebarProps {
 const OWNER_FILTER = "__owner__";
 
 export function FeedbackSidebar({ focusedId, onFocus }: FeedbackSidebarProps) {
-  const { transport, session, feedback, pages, setCurrentPage, send, reviewer, submitReview } =
-    useSession();
+  const { transport, session, feedback, pages, setCurrentPage, send, reviewer } = useSession();
   const isCloud = transport.mode === "cloud";
   const [filter, setFilter] = useState<"open" | "resolved" | "all">("open");
   const [who, setWho] = useState<string>("all");
@@ -33,7 +30,6 @@ export function FeedbackSidebar({ focusedId, onFocus }: FeedbackSidebarProps) {
   // The last send from this tab: how many items, and the batch they went in
   // (local host plumbing only, compared against the delivery cursor; never shown).
   const [sent, setSent] = useState<{ count: number; batch: number } | null>(null);
-  const [marking, setMarking] = useState(false);
 
   // System-reported render errors are for the agent, not the human.
   const human = useMemo(() => feedback.filter((f) => f.author !== "system"), [feedback]);
@@ -103,23 +99,6 @@ export function FeedbackSidebar({ focusedId, onFocus }: FeedbackSidebarProps) {
     }
   };
 
-  /**
-   * Cloud "I'm done reviewing": if this reviewer has un-batched items, batch
-   * them too so any waiting `pp wait` receives them right away; otherwise just
-   * mark them submitted (which also snapshots their baseline and wakes `pp wait`).
-   */
-  const finishCloudReview = async () => {
-    setMarking(true);
-    try {
-      if (pending.length > 0) await send();
-      else await submitReview();
-    } catch {
-      /* shown by the session notice */
-    } finally {
-      setMarking(false);
-    }
-  };
-
   const pageTitle = (id: string) => session?.pageSummaries.find((p) => p.id === id)?.title ?? id;
   const reviewers = session?.reviewers ?? [];
 
@@ -147,26 +126,11 @@ export function FeedbackSidebar({ focusedId, onFocus }: FeedbackSidebarProps) {
 
       {isCloud ? (
         <div className="pp-send">
-          {reviewer &&
-            (reviewer.submittedAt && pending.length === 0 ? (
-              <div className="pp-status-ok" role="status">
-                Marked as done. You can still add comments any time.
-              </div>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  className="pp-button pp-button-primary pp-button-wide"
-                  disabled={marking}
-                  onClick={finishCloudReview}
-                >
-                  {reviewer.submittedAt ? "Mark updates done" : "I'm done reviewing"}
-                </button>
-                <div className="pp-muted pp-small">
-                  Comments save immediately and are visible to everyone.
-                </div>
-              </>
-            ))}
+          <div className="pp-muted pp-small">
+            Click anything on the page to comment. Comments are shared with everyone as soon as you
+            save them
+            {session?.agentWaiting ? ", and the agent sees each one right away." : "."}
+          </div>
           {reviewers.length > 0 && <ReviewerStrip reviewers={reviewers} meId={reviewer?.id} />}
         </div>
       ) : (
@@ -187,31 +151,6 @@ export function FeedbackSidebar({ focusedId, onFocus }: FeedbackSidebarProps) {
           {pending.length === 0 && status === null && (
             <div className="pp-muted pp-small">Click anything on the page to add feedback.</div>
           )}
-          {reviewer &&
-            pending.length === 0 &&
-            (reviewer.submittedAt ? (
-              <div className="pp-status-ok">
-                You are marked as done. You can still add feedback any time.
-              </div>
-            ) : (
-              <button
-                type="button"
-                className="pp-button pp-button-wide"
-                disabled={marking}
-                onClick={async () => {
-                  setMarking(true);
-                  try {
-                    await submitReview();
-                  } catch {
-                    /* shown by the session notice */
-                  } finally {
-                    setMarking(false);
-                  }
-                }}
-              >
-                I'm done reviewing
-              </button>
-            ))}
           {reviewers.length > 0 && <ReviewerStrip reviewers={reviewers} meId={reviewer?.id} />}
         </div>
       )}
@@ -284,7 +223,7 @@ export function FeedbackSidebar({ focusedId, onFocus }: FeedbackSidebarProps) {
   );
 }
 
-/** Compact summary of who has opened the session and who has finished reviewing. */
+/** Compact summary of who has opened the session. */
 function ReviewerStrip({
   reviewers,
   meId,
@@ -292,13 +231,9 @@ function ReviewerStrip({
   reviewers: ReviewerPublic[];
   meId: string | undefined;
 }) {
-  const doneCount = reviewers.filter((r) => r.submittedAt).length;
   return (
     <details className="pp-reviewers">
-      <summary className="pp-small pp-muted">
-        Reviewers ({reviewers.length}
-        {doneCount > 0 ? ` · ${doneCount} done` : ""})
-      </summary>
+      <summary className="pp-small pp-muted">Reviewers ({reviewers.length})</summary>
       <ul className="pp-plain-list pp-reviewer-list">
         {reviewers.map((r) => (
           <li key={r.id} className="pp-row pp-small">
@@ -307,13 +242,7 @@ function ReviewerStrip({
               {meId === r.id ? " (you)" : ""}
             </span>
             <span className="pp-spacer" />
-            {r.submittedAt ? (
-              <span className="pp-tag pp-tag-ok">done</span>
-            ) : r.lastSeenAt ? (
-              <span className="pp-muted">viewing</span>
-            ) : (
-              <span className="pp-muted">invited</span>
-            )}
+            <span className="pp-muted">{r.lastSeenAt ? "opened" : "not opened yet"}</span>
           </li>
         ))}
       </ul>

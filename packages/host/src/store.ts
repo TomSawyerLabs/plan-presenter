@@ -342,21 +342,6 @@ export class SessionStore<B extends SessionBackend = SessionBackend> {
     return this.locked(id, () => this.touch(id, { reviewerId }));
   }
 
-  /** The reviewer says they are done (with or without feedback to send). */
-  submitReview(id: string, reviewerId: string): Promise<Reviewer> {
-    return this.locked(id, async () => {
-      const m = await this.readManifest(id);
-      const r = m.reviewers.find((x) => x.id === reviewerId);
-      if (!r) throw new NotFound(`reviewer ${reviewerId}`);
-      const ts = now();
-      r.submittedAt = ts;
-      r.lastSeenAt = ts;
-      m.updatedAt = ts;
-      await this.writeManifest(m);
-      return r;
-    });
-  }
-
   // ---------------------------------------------------------------- pages
 
   async listPageIds(id: string): Promise<string[]> {
@@ -718,8 +703,7 @@ export class SessionStore<B extends SessionBackend = SessionBackend> {
   /**
    * "Send to agent": stamp every un-batched item with a new batch number and
    * flip the session to `reviewed`. Returns the batch number and its items.
-   * For a reviewer, only their own pending items go, and they are marked
-   * submitted.
+   * For a reviewer, only their own pending items go.
    */
   async sendBatch(id: string, reviewer?: Viewer): Promise<{ batch: number; items: Feedback[] }> {
     // What the human is looking at as they send: the agent's edits from here
@@ -745,8 +729,27 @@ export class SessionStore<B extends SessionBackend = SessionBackend> {
       // multi-user reviews, one reviewer finishing shouldn't change the
       // session status for everyone else.
       if (!reviewer) await this.applySessionPatch(id, { status: "reviewed" });
-      if (reviewer) await this.touch(id, { reviewerId: reviewer.id, submitted: true });
+      else await this.touch(id, { reviewerId: reviewer.id });
       return { batch, items: pending };
+    });
+  }
+
+  /**
+   * Hand one item to the agent on its own (cloud: every comment, edit, and
+   * reply goes as it happens): stamp it with a new batch number, so `pp wait`
+   * returns it, now or on the next wait. Re-stamping an item already
+   * delivered delivers it again with its current text and replies.
+   */
+  deliver(id: string, feedbackId: string): Promise<number> {
+    return this.locked(id, async () => {
+      const file = await this.readFeedbackFile(id);
+      const item = file.items.find((f) => f.id === feedbackId);
+      if (!item) throw new NotFound(`feedback ${feedbackId}`);
+      const batch = file.lastBatch + 1;
+      item.batch = batch;
+      file.lastBatch = batch;
+      await this.writeFeedbackFile(id, file);
+      return batch;
     });
   }
 
@@ -819,20 +822,14 @@ export class SessionStore<B extends SessionBackend = SessionBackend> {
     });
   }
 
-  /** Bump updatedAt; with `mark`, also record that a reviewer was here (or is done). */
-  private async touch(
-    id: string,
-    mark?: { reviewerId: string; submitted?: boolean },
-  ): Promise<void> {
+  /** Bump updatedAt; with `mark`, also record that a reviewer was here. */
+  private async touch(id: string, mark?: { reviewerId: string }): Promise<void> {
     try {
       const m = await this.readManifest(id);
       const ts = now();
       m.updatedAt = ts;
       const r = mark && m.reviewers.find((x) => x.id === mark.reviewerId);
-      if (r) {
-        r.lastSeenAt = ts;
-        if (mark?.submitted) r.submittedAt = ts;
-      }
+      if (r) r.lastSeenAt = ts;
       await this.writeManifest(m);
     } catch {
       /* session may be mid-delete */

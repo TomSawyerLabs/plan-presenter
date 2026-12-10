@@ -55,6 +55,12 @@ export interface SessionRoutesOptions {
   me(c: Context, id: string): Promise<Reviewer | null>;
   /** Called after any change that alters the session's summary (cloud: sync the index). */
   onSessionChanged?(id: string): void;
+  /**
+   * Hand every human comment, edit, and reply to the agent as it happens
+   * instead of waiting for "Send to agent" (cloud: comments are already
+   * shared with everyone the moment they are saved, so there is no outbox).
+   */
+  deliverEachComment?: boolean;
 }
 
 const FeedbackQuery = z.object({
@@ -108,6 +114,18 @@ export function sessionRoutes(opts: SessionRoutesOptions): Hono {
     const id = c.req.param("id")!;
     await authorize(c, id, action);
     return [id, await viewerFor(c, id)];
+  };
+
+  /** With `deliverEachComment`, wake `pp wait` with this human change now. */
+  const deliverNow = async (id: string, feedbackId: string, me: Viewer | undefined) => {
+    if (!opts.deliverEachComment) return;
+    const batch = await store.deliver(id, feedbackId);
+    broadcast({
+      type: "feedback.batch",
+      sessionId: id,
+      batch,
+      ...(me && { reviewer: reviewerRef(me) }),
+    });
   };
 
   /** A viewer may only act on their own reviewer record unless they moderate. */
@@ -184,19 +202,6 @@ export function sessionRoutes(opts: SessionRoutesOptions): Hono {
     return c.json(me ? publicReviewer(r) : r);
   });
 
-  /** Reviewer says they are done; wakes `pp wait` even with nothing to send. */
-  app.post("/:id/reviewers/:rid/submit", async (c) => {
-    const [id, me] = await as(c, "review");
-    const rid = c.req.param("rid");
-    assertSelf(me, rid);
-    const r = await store.submitReview(id, rid);
-    // Done reviewing means they have read what is there.
-    await store.markSeen(id, r);
-    broadcast({ type: "reviewer.submitted", sessionId: id, reviewer: reviewerRef(r) });
-    broadcast({ type: "session.changed", sessionId: id });
-    return c.json(me ? publicReviewer(r) : r);
-  });
-
   // ---------------------------------------------------------------- pages
   app.get("/:id/pages", async (c) => {
     const [id] = await as(c, "read");
@@ -253,6 +258,7 @@ export function sessionRoutes(opts: SessionRoutesOptions): Hono {
     const [id, me] = await as(c, body.author === "human" ? "review" : "author");
     const item = await store.createFeedback(id, body, me);
     broadcast({ type: "feedback.changed", sessionId: id, feedbackId: item.id });
+    if (body.author === "human") await deliverNow(id, item.id, me);
     opts.onSessionChanged?.(id);
     return c.json(item, 201);
   });
@@ -263,6 +269,10 @@ export function sessionRoutes(opts: SessionRoutesOptions): Hono {
     const patch = UpdateFeedback.parse(await c.req.json());
     const item = await store.updateFeedback(id, fid, patch, me);
     broadcast({ type: "feedback.changed", sessionId: id, feedbackId: fid });
+    // A person rewording a comment or changing an answer; not a status change
+    // (resolving), and not the agent's own edits.
+    if (me && item.author === "human" && (patch.body !== undefined || patch.data !== undefined))
+      await deliverNow(id, fid, me);
     opts.onSessionChanged?.(id);
     return c.json(item);
   });
@@ -282,6 +292,8 @@ export function sessionRoutes(opts: SessionRoutesOptions): Hono {
     const fid = c.req.param("fid");
     const item = await store.addReply(id, fid, author, body, me);
     broadcast({ type: "feedback.changed", sessionId: id, feedbackId: fid });
+    // The whole thread goes again, so the agent reads the reply in context.
+    if (author === "human") await deliverNow(id, fid, me);
     return c.json(item);
   });
 
@@ -308,9 +320,9 @@ export function sessionRoutes(opts: SessionRoutesOptions): Hono {
   });
 
   /**
-   * Long-poll for the agent CLI: resolves when a feedback batch is sent, a
-   * render error appears, a reviewer marks themselves done (or any feedback
-   * changes if `any=1`), or after `timeout` ms with `{timedOut}`.
+   * Long-poll for the agent CLI: resolves when a feedback batch is sent (or,
+   * with `deliverEachComment`, a comment is made), a render error appears (or
+   * any feedback changes if `any=1`), or after `timeout` ms with `{timedOut}`.
    *
    * Level-triggered for batches: one sent while no agent was waiting (the
    * agent died, timed out, or had not started) is returned at once with

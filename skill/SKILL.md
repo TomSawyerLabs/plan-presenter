@@ -41,7 +41,7 @@ is `.claude/skills/plan-presenter/scripts/pp.ts`.)
      that reviewer's name, they can only edit or delete their own items, and
      their "Send to agent" sends only theirs. A link minted without a name asks
      the person for one on first visit. `$PP reviewers <id>` shows who has opened
-     their link and who has pressed "I'm done".
+     their link.
 5. **Wait**: `$PP wait <id>` blocks (up to 9 minutes, re-run to keep waiting)
    until the human presses **Send to agent**, then prints what they just sent
    as Markdown with page paths, line ranges, block excerpts, and any selected
@@ -89,6 +89,11 @@ team, or `$PP remote` lists one for the project.
   session's remote by itself. `review`, `wait`, and `errors` upload the
   folder's changes first; `$PP push <id>` does it on demand. Feedback paths
   point into the local folder.
+- **No "Send to agent" there.** Reviewers' comments are shared with everyone
+  as soon as they are saved, so each comment, reworded comment, and reply
+  reaches `$PP wait` on its own, as it happens (a reply comes with its whole
+  thread). Expect many small waits: answer what is clear, and keep waiting
+  while people are still reviewing.
 - **People**: group members sign in themselves; send the human the session
   URL (a contributor adds members on the group page). For someone outside
   the group, `$PP invite <id> "Name" ...` makes a guest link per person that
@@ -140,8 +145,6 @@ text excerpt, and `Selected text` when the human highlighted a phrase. Use the
 line range to find the block; the excerpt to double-check. Items left through
 an invite link also carry `— Reviewer: <name>` in the heading, and the summary
 has a `By reviewer:` count line, so you can answer each person in turn.
-`pp wait` also returns when a reviewer presses "I'm done" with nothing new to
-send.
 
 ## Asking the human structured questions
 

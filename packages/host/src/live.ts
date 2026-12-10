@@ -66,7 +66,6 @@ export class LiveHub {
         if (
           e.type === "feedback.batch" ||
           e.type === "render.error" ||
-          e.type === "reviewer.submitted" ||
           (opts.any && e.type === "feedback.changed")
         )
           finish(e);

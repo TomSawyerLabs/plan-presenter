@@ -63,8 +63,6 @@ export interface Transport {
    */
   me(id: string): Promise<ReviewerMe | null>;
   renameReviewer(id: string, reviewerId: string, name: string): Promise<ReviewerPublic>;
-  /** Reviewer says they are done, even with nothing to send; wakes `pp wait`. */
-  submitReview(id: string, reviewerId: string): Promise<ReviewerPublic>;
   openPath(id: string, path: string): Promise<{ action: string; path: string }>;
   /** Report a viewer-side render failure; the host forwards it to the agent. */
   reportError(id: string, input: ReportRenderError): Promise<void>;
@@ -281,12 +279,6 @@ export class HttpTransport implements Transport {
       method: "PATCH",
       body: JSON.stringify({ name }),
     });
-  }
-  submitReview(id: string, reviewerId: string) {
-    return this.req<ReviewerPublic>(
-      `/api/sessions/${enc(id)}/reviewers/${enc(reviewerId)}/submit`,
-      { method: "POST" },
-    );
   }
   openPath(id: string, path: string) {
     return this.req<{ action: string; path: string }>("/api/open", {

@@ -84,7 +84,7 @@ const USAGE = `pp - agent CLI for plan-presenter
   pp rm <session>                          delete (or unregister) a session
   pp invite <session> [name ...] [--count N]   mint private review links, one per person
                                            (on a remote: guest links; names required)
-  pp reviewers <session> [--json]          list invited reviewers: name, done?, link
+  pp reviewers <session> [--json]          list invited reviewers: name, last seen, link
   pp version                               skill, host binary and running host versions
   pp update [--check] [--tag vX.Y.Z]       update now (release installs also update themselves)
   pp auto-update [on|off|status|now]       background self-update for release installs
@@ -105,7 +105,6 @@ interface ReviewerRecord {
   name?: string;
   createdAt: string;
   lastSeenAt?: string;
-  submittedAt?: string;
 }
 
 interface SessionSummary {
@@ -242,11 +241,7 @@ async function shareBase(): Promise<string | null> {
 
 function describeReviewer(id: string, r: ReviewerRecord, lan: string | null): string {
   const who = r.name ?? "(no name yet: they will be asked on first visit)";
-  const state = r.submittedAt
-    ? `done ${r.submittedAt}`
-    : r.lastSeenAt
-      ? `opened, last seen ${r.lastSeenAt}`
-      : "not opened yet";
+  const state = r.lastSeenAt ? `opened, last seen ${r.lastSeenAt}` : "not opened yet";
   const lines = [`${r.id}  ${who}  [${state}]`, `  local: ${reviewerUrl(hostUrl(), id, r.token)}`];
   if (lan) lines.push(`  share: ${reviewerUrl(lan, id, r.token)}`);
   return lines.join("\n");
@@ -727,10 +722,6 @@ async function main(): Promise<void> {
         }
         if (!r.timedOut && r.event) {
           const who = r.event.reviewer ? (r.event.reviewer.name ?? r.event.reviewer.id) : null;
-          if (r.event.type === "reviewer.submitted") {
-            out(`Reviewer ${who} marked their review done; nothing new to read from them.`);
-            return;
-          }
           if (who) note(`batch #${r.event.batch} from reviewer ${who}`);
           if (r.pending && r.event.batch)
             note(
@@ -864,10 +855,7 @@ async function main(): Promise<void> {
         if (flags.json) return out(JSON.stringify({ reviewers: list, guests }, null, 2));
         if (!list.length) out("(nobody has opened it yet)");
         for (const r of list) {
-          const seen = r.submittedAt
-            ? `done ${r.submittedAt}`
-            : `last seen ${r.lastSeenAt ?? r.createdAt}`;
-          out(`${r.id}  ${r.name ?? "(no name)"}  [${seen}]`);
+          out(`${r.id}  ${r.name ?? "(no name)"}  [last seen ${r.lastSeenAt ?? r.createdAt}]`);
         }
         if (guests.length) out("\nguest links:");
         for (const g of guests)

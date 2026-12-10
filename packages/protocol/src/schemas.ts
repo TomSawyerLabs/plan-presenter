@@ -43,8 +43,6 @@ export const Reviewer = z.object({
   createdAt: z.iso.datetime(),
   /** Last request made with this reviewer's token. */
   lastSeenAt: z.iso.datetime().optional(),
-  /** Set when the reviewer sent a batch or pressed "done". */
-  submittedAt: z.iso.datetime().optional(),
 });
 export type Reviewer = z.infer<typeof Reviewer>;
 
@@ -414,12 +412,6 @@ export const LiveEvent = z.discriminatedUnion("type", [
     type: z.literal("agent.waiting"),
     sessionId: SessionId,
     waiting: z.boolean(),
-  }),
-  /** A reviewer pressed "done" without sending new feedback. */
-  z.object({
-    type: z.literal("reviewer.submitted"),
-    sessionId: SessionId,
-    reviewer: ReviewerRef,
   }),
   z.object({
     type: z.literal("render.error"),

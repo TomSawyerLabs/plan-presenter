@@ -64,7 +64,6 @@ describe("reviewers in the store", () => {
 
     const seen = (await store.listReviewers("s")).find((r) => r.id === chris.id)!;
     expect(seen.lastSeenAt).toBeDefined();
-    expect(seen.submittedAt).toBeUndefined();
   });
 
   test("a token may edit and delete only its own items; the owner path may touch anything", async () => {
@@ -102,7 +101,7 @@ describe("reviewers in the store", () => {
     expect(item!.replies[0]!.reviewer).toEqual({ id: r.id, name: "Chris" });
   });
 
-  test("send batches only the reviewer's items, marks them submitted, and leaves session status alone", async () => {
+  test("send batches only the reviewer's items and leaves session status alone", async () => {
     await store.updateSession("s", { status: "awaiting-review" });
     const chris = await store.createReviewer("s", { name: "Chris" });
     const dana = await store.createReviewer("s", { name: "Dana" });
@@ -118,17 +117,11 @@ describe("reviewers in the store", () => {
     const after = await store.listFeedback("s");
     expect(after.find((f) => f.id === d.id)!.batch).toBeNull();
     expect(after.find((f) => f.id === o.id)!.batch).toBeNull();
-    const reviewers = await store.listReviewers("s");
-    expect(reviewers.find((r) => r.id === chris.id)!.submittedAt).toBeDefined();
-    expect(reviewers.find((r) => r.id === dana.id)!.submittedAt).toBeUndefined();
 
     // Owner path still sweeps everything that is left and flips status to reviewed.
     const all = await store.sendBatch("s");
     expect(all.items.map((f) => f.id).sort()).toEqual([d.id, o.id].sort());
     expect((await store.readManifest("s")).status).toBe("reviewed");
-
-    const done = await store.submitReview("s", dana.id);
-    expect(done.submittedAt).toBeDefined();
   });
 
   test("signed-in viewers: recorded without a token; renames propagate; moderators may touch anyone's items", async () => {
@@ -314,19 +307,6 @@ describe("reviewer tokens over HTTP", () => {
     expect(
       (await app.request("/api/sessions/s/delivered", json("POST", { through: 1 }))).status,
     ).toBe(200);
-
-    // "Done" without feedback also wakes wait.
-    const waiting2 = app.request("/api/sessions/s/wait?timeout=5000");
-    await Bun.sleep(20);
-    const done = await app.request(
-      `/api/sessions/s/reviewers/${anon.id}/submit`,
-      json("POST", undefined, anon.token),
-    );
-    expect(done.status).toBe(200);
-    expect(((await done.json()) as ReviewerPublic).submittedAt).toBeDefined();
-    const woke2 = (await (await waiting2).json()) as { event: { type: string; reviewer: unknown } };
-    expect(woke2.event.type).toBe("reviewer.submitted");
-    expect(woke2.event.reviewer).toEqual({ id: anon.id, name: "Dana" });
 
     // The markdown the agent reads names the reviewer.
     const md = await (await app.request("/api/sessions/s/feedback?format=md")).text();

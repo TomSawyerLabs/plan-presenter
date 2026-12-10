@@ -59,8 +59,6 @@ export interface SessionState {
   /** May edit, resolve, or delete anyone's items (the local owner, cloud contributors). */
   canModerate: boolean;
   setReviewerName: (name: string) => Promise<void>;
-  /** Reviewer marks themselves done; works even with nothing pending. */
-  submitReview: () => Promise<void>;
   openPath: (path: string) => Promise<void>;
   /**
    * Report a viewer-side render failure to the host (which forwards it to the
@@ -277,9 +275,6 @@ export function SessionProvider({
           loadFeedback().catch(fail);
           loadSession().catch(fail);
           break;
-        case "reviewer.submitted":
-          loadSession().catch(fail);
-          break;
         case "agent.waiting":
           setSession((prev) => (prev ? { ...prev, agentWaiting: e.waiting } : prev));
           break;
@@ -346,15 +341,12 @@ export function SessionProvider({
         setFeedback((prev) => prev.map((x) => (x.id === id ? f : x)));
         return f;
       }),
-      send: guarded(
-        transport.mode === "cloud" ? "Marking you as done" : "Send to agent",
-        async () => {
-          const r = await transport.send(sessionId);
-          await loadFeedback();
-          await loadSession();
-          return r;
-        },
-      ),
+      send: guarded("Send to agent", async () => {
+        const r = await transport.send(sessionId);
+        await loadFeedback();
+        await loadSession();
+        return r;
+      }),
       markSeen: guarded("Mark as read", async () => {
         setSession(await transport.markSeen(sessionId));
       }),
@@ -365,12 +357,6 @@ export function SessionProvider({
         const r = await transport.renameReviewer(sessionId, reviewer.id, name);
         setReviewer((prev) => (prev ? { ...prev, ...r } : prev));
         await loadFeedback(); // items carry the name too
-      }),
-      submitReview: guarded("Marking you as done", async () => {
-        if (!reviewer) return;
-        const r = await transport.submitReview(sessionId, reviewer.id);
-        setReviewer((prev) => (prev ? { ...prev, ...r } : prev));
-        await loadSession(); // being done also clears their highlights
       }),
       openPath: async (path) => {
         await transport.openPath(sessionId, path);

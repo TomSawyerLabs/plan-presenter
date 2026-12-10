@@ -22,8 +22,8 @@ agent ◀── pp wait ──────────────────�
 `pp invite <session> "Chris" "Rudy"` mints one private link per person
 (`…/?reviewer=<token>#/s/<id>`). The host stamps feedback that arrives through a
 link with that reviewer's name, limits edits and deletes to their own items,
-sends only their items on "Send to agent", and records when they press
-"I'm done". `pp reviewers <session>` lists who has opened their link. The
+and sends only their items on "Send to agent". `pp reviewers <session>`
+lists who has opened their link. The
 plain URL remains the owner's, with full rights. This is attribution, not
 authentication: the host still has no auth, so share links on trusted
 networks only.
@@ -70,6 +70,10 @@ pp review <session> --open             # uploads the folder's changes, then as u
 
 Every other command (`wait`, `feedback`, `resolve`, …) works unchanged and
 finds the session's remote itself. Folder links show as copyable paths.
+
+There is no "Send to agent" on a cloud instance: comments are shared with
+everyone the moment they are saved, so each comment, reworded comment, and
+reply goes to `pp wait` as it happens (a reply with its whole thread).
 
 The UI detects the mode from `/api/health`. Develop and test with:
 
