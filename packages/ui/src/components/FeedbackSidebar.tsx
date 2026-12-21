@@ -352,8 +352,8 @@ function FeedbackCard({
       ) : (
         item.body && <div className="pp-fb-body">{item.body}</div>
       )}
-      {/* Left by older versions; nobody can add to them. */}
-      {item.replies.length > 0 && (
+      {/* Left by older versions; gone once the comment is handled. */}
+      {!resolved && item.replies.length > 0 && (
         <div className="pp-fb-replies">
           {item.replies.map((r) => (
             <div key={r.id} className={`pp-reply pp-reply-${r.author}`}>

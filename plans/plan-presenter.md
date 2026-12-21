@@ -517,14 +517,12 @@ feedback." An agent had drafted a reply to a teammate's comment and offered to p
 - People still leave, reword, resolve, and delete their own feedback.
 - SKILL.md and the digest footer tell agents not to draft or offer replies.
 - The "agent replied" tag is now "seen by agent" (`acknowledged` comes only from `pp ack`).
-- Stored replies are kept and shown read-only, in the sidebar and in the agent's digest.
-  October's evidence above is why: some hold context no page has. Nothing was deleted.
+- Stored replies go away once incorporated (Cameron: "Incorporated replies probably should
+  go away"): shown read-only while their comment is open, hidden in the sidebar and the
+  agent's digest once it is resolved. They stay in the stored feedback; nothing was deleted.
 
 **Progress**
 
 - [x] protocol, host, UI, CLI, SKILL.md, README, tests
-- [ ] Cameron's yes to push to master (deploys the cloud instance) and to release
-
-**Open question**
-
-1. Stored replies: keep showing them read-only (built, recommended), or hide them?
+- [x] Cameron's yes to push to master and release ("Yes, OK to publish")
+- [ ] v0.4.2 released, prod checked

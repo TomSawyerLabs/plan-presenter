@@ -69,6 +69,10 @@ describe("formatFeedbackMarkdown", () => {
     expect(md).toContain('Selected text: "spikes cascade"');
     expect(md).toContain("> Be specific.");
     expect(md).toContain("- agent: Done");
+    // Once the item is handled, its stored replies are gone from the digest.
+    const handled = formatFeedbackMarkdown(session, [{ ...items[0]!, status: "resolved" }]);
+    expect(handled).toContain("> Be specific.");
+    expect(handled).not.toContain("- agent: Done");
     expect(md).toContain("### ANSWER · target #queue · id fb_2");
     expect(md).toContain("Selected: NATS");
     expect(md).toContain("there are no replies to post or offer");

@@ -97,7 +97,8 @@ export function formatFeedbackMarkdown(
       } else {
         lines.push("");
       }
-      for (const r of f.replies) {
+      // Left by older versions; once the item is resolved they are history.
+      for (const r of f.status === "resolved" ? [] : f.replies) {
         const by = r.reviewer ? `${r.author} (${reviewerLabel(r.reviewer)})` : r.author;
         lines.push(`- ${by}: ${r.body.replace(/\n/g, "\n  ")}`);
       }

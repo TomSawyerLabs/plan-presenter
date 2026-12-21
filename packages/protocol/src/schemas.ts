@@ -258,7 +258,7 @@ export type Anchor = z.infer<typeof Anchor>;
 /**
  * A reply under a feedback item, from before replying was removed (feedback is
  * answered by changing the page). Nothing writes these any more; stored ones
- * are kept and shown read-only, because some say things no page does.
+ * are shown read-only until their item is resolved, then only kept on disk.
  */
 export const Reply = z.object({
   id: z.string(),

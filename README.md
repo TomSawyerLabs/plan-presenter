@@ -316,7 +316,7 @@ announces each change.
 plan-presenter collects feedback; it is not a place for conversations. Nobody
 can reply to a comment in either mode: people leave, edit, or delete their own
 comments, and the agent responds by changing the document. (Replies stored
-by older versions stay visible, read-only.)
+by older versions show, read-only, until their comment is resolved.)
 
 To make those changes easy to find, each block also
 gets a hash of its whole source, and "Send to agent" snapshots those hashes
