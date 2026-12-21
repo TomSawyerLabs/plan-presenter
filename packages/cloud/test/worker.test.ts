@@ -321,7 +321,7 @@ describe("a session, end to end", () => {
       method: "POST",
       json: { kind: "comment", anchor, body: "x", author: "agent" },
     });
-    expect(fake.status).toBe(403);
+    expect(fake.status).toBe(400); // only people leave feedback, so there is no agent author
     const other = await rev.post<Feedback>(
       "/api/sessions/s1/feedback",
       { kind: "comment", anchor, body: "nit" },
@@ -341,7 +341,7 @@ describe("a session, end to end", () => {
     ).toBe(403);
   });
 
-  it("each comment, edit, and reply reaches the agent's wait; the list is served from D1", async () => {
+  it("each comment and edit reaches the agent's wait; the list is served from D1", async () => {
     type Woke = {
       timedOut: boolean;
       pending: boolean;
@@ -370,15 +370,17 @@ describe("a session, end to end", () => {
       return woke.event!.batch!;
     };
 
-    // A reply sends the whole thread again.
-    const replied = await wake(() =>
-      rev.post(`/api/sessions/s1/feedback/${mine.id}/replies`, {
-        author: "human",
-        body: "or MySQL",
-      }),
-    );
-    const [thread] = await agent.json<Feedback[]>(`/api/sessions/s1/feedback?batch=${replied}`);
-    expect(thread?.replies.map((r) => r.body)).toEqual(["or MySQL"]);
+    // Feedback only: nobody can reply to a comment, person or agent.
+    for (const [who, author] of [
+      [rev, "human"],
+      [agent, "agent"],
+    ] as const) {
+      const res = await who.fetch(`/api/sessions/s1/feedback/${mine.id}/replies`, {
+        method: "POST",
+        json: { author, body: "or MySQL" },
+      });
+      expect(res.status).toBe(404);
+    }
 
     // Rewording a comment sends it again with its new text.
     const edited = await wake(() =>

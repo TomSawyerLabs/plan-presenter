@@ -106,7 +106,7 @@ export function formatFeedbackMarkdown(
   }
   lines.push(
     "---",
-    "To respond: answer each item in the .mdx pages where it was asked (the human reads the pages, which mark your edits as updated, not replies); ask back with a <Question> next to the block; then `pp resolve <session> <id>...`, `pp review <session>` and `pp wait <session>` for the next round.",
+    "To respond: change the .mdx pages where each item was left. That edit is the whole answer: this is feedback, not a conversation, so there are no replies to post or offer. If you need a decision, ask with a <Question> next to the block. Then `pp resolve <session> <id>...`, `pp review <session>` and `pp wait <session>` for the next round.",
     "",
   );
   return lines.join("\n");

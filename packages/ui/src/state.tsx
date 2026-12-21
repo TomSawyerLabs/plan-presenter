@@ -45,7 +45,6 @@ export interface SessionState {
   createFeedback: (input: CreateFeedback) => Promise<Feedback>;
   updateFeedback: (id: string, patch: UpdateFeedback) => Promise<Feedback>;
   deleteFeedback: (id: string) => Promise<void>;
-  reply: (id: string, body: string) => Promise<Feedback>;
   send: () => Promise<{ batch: number; items: Feedback[] }>;
   /** Clear the "updated since you sent" highlights: the human has read them. */
   markSeen: () => Promise<void>;
@@ -335,11 +334,6 @@ export function SessionProvider({
       deleteFeedback: guarded("The deletion", async (id) => {
         await transport.deleteFeedback(sessionId, id);
         setFeedback((prev) => prev.filter((x) => x.id !== id));
-      }),
-      reply: guarded("Your reply", async (id, body) => {
-        const f = await transport.reply(sessionId, id, body);
-        setFeedback((prev) => prev.map((x) => (x.id === id ? f : x)));
-        return f;
       }),
       send: guarded("Send to agent", async () => {
         const r = await transport.send(sessionId);

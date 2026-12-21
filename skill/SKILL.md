@@ -90,9 +90,10 @@ team, or `$PP remote` lists one for the project.
   folder's changes first; `$PP push <id>` does it on demand. Feedback paths
   point into the local folder.
 - **No "Send to agent" there.** Reviewers' comments are shared with everyone
-  as soon as they are saved, so each comment, reworded comment, and reply
-  reaches `$PP wait` on its own, as it happens (a reply comes with its whole
-  thread). Expect many small waits: answer what is clear, and keep waiting
+  as soon as they are saved, so each comment and reworded comment
+  reaches `$PP wait` on its own, as it happens. A comment there is still
+  feedback on the page, not a message to answer: teammates read the updated
+  page like everyone else. Expect many small waits: answer what is clear, and keep waiting
   while people are still reviewing.
 - **People**: group members sign in themselves; send the human the session
   URL (a contributor adds members on the group page). For someone outside
@@ -107,9 +108,13 @@ team, or `$PP remote` lists one for the project.
 The human reads the pages, not a comment thread. Each "Send to agent" records
 what they had seen; afterwards the UI marks every block you add or change as
 **updated**, with a "Show me / Next update" walk through them, and marks new
-pages **new**. So your edits _are_ your reply, and the human finds them. A
-reply posted with `pp reply` sits in a sidebar the human does not read: never
-put anything there that they need.
+pages **new**. So your edits _are_ your answer, and the human finds them.
+
+plan-presenter is for feedback, not conversation. Nobody can reply to a
+comment, neither people nor agents. Do not draft a reply, offer to post one, or
+ask the human to approve one; change the page instead. Anything that is not
+about the page (thanks, scheduling, a side discussion) goes in your own chat
+with the human or not at all.
 
 For each item, decide what it needs, and put the result where it was asked:
 
@@ -131,14 +136,14 @@ a round touched many pages; it does not replace answering in place.
 
 ## Feedback kinds you will receive
 
-| kind                    | meaning                           | what to do                                               |
-| ----------------------- | --------------------------------- | -------------------------------------------------------- |
-| `COMMENT`               | a remark                          | fold it into the plan, or resolve if nothing changes     |
-| `CHANGE REQUESTED`      | edit this block                   | edit the source lines, resolve                           |
-| `QUESTION`              | explain/clarify                   | write the answer into the page at that spot, resolve     |
-| `FOLLOW-UP REQUEST`     | do extra work                     | do it, show the result in the pages, resolve             |
-| `APPROVED` / `REJECTED` | sign-off per block                | respect it; rejected blocks need a new approach          |
-| `ANSWER`                | reply to a `<Question>` you posed | read `Selected:` / `Text:`, record the decision, resolve |
+| kind                    | meaning                            | what to do                                               |
+| ----------------------- | ---------------------------------- | -------------------------------------------------------- |
+| `COMMENT`               | a remark                           | fold it into the plan, or resolve if nothing changes     |
+| `CHANGE REQUESTED`      | edit this block                    | edit the source lines, resolve                           |
+| `QUESTION`              | explain/clarify                    | write the answer into the page at that spot, resolve     |
+| `FOLLOW-UP REQUEST`     | do extra work                      | do it, show the result in the pages, resolve             |
+| `APPROVED` / `REJECTED` | sign-off per block                 | respect it; rejected blocks need a new approach          |
+| `ANSWER`                | answer to a `<Question>` you posed | read `Selected:` / `Text:`, record the decision, resolve |
 
 Each item carries `id`, the page file path, `lines a-b`, the block type and a
 text excerpt, and `Selected text` when the human highlighted a phrase. Use the
@@ -213,7 +218,6 @@ pp review <session> [--open] [--force]   status -> awaiting-review (refuses with
 pp wait <session> [--timeout 9m] [--any] block until "Send to agent"; prints feedback
 pp errors <session> [--all]              render errors waiting for you
 pp feedback <session> [--open] [--batch N] [--since N] [--json]
-pp reply <session> <id> "<text>"         sidebar reply (rarely read; answer in the page instead)
 pp resolve <session> <id>...             mark resolved
 pp ack <session> <id>...                 mark acknowledged
 pp close <session>                       status -> closed

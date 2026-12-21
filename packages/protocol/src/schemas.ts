@@ -255,6 +255,11 @@ export const Anchor = z.object({
 });
 export type Anchor = z.infer<typeof Anchor>;
 
+/**
+ * A reply under a feedback item, from before replying was removed (feedback is
+ * answered by changing the page). Nothing writes these any more; stored ones
+ * are kept and shown read-only, because some say things no page does.
+ */
 export const Reply = z.object({
   id: z.string(),
   author: Author,
@@ -282,6 +287,7 @@ export const Feedback = z.object({
   data: z.unknown().optional(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
+  /** Stored replies from older versions; read-only. */
   replies: z.array(Reply).default([]),
   /**
    * Set when the human presses "Send to agent"; groups feedback into batches
@@ -334,7 +340,8 @@ export const CreateFeedback = z.object({
   anchor: Anchor,
   body: z.string().default(""),
   data: z.unknown().optional(),
-  author: Author.default("human"),
+  /** Only people leave feedback; agents answer in the pages. */
+  author: z.literal("human").default("human"),
 });
 export type CreateFeedback = z.infer<typeof CreateFeedback>;
 
@@ -345,12 +352,6 @@ export const UpdateFeedback = z.object({
   data: z.unknown().optional(),
 });
 export type UpdateFeedback = z.infer<typeof UpdateFeedback>;
-
-export const CreateReply = z.object({
-  author: z.enum(["human", "agent"]),
-  body: z.string().min(1),
-});
-export type CreateReply = z.infer<typeof CreateReply>;
 
 export const CreateSession = z.object({
   id: SessionId.optional(),

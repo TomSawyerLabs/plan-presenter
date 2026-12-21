@@ -15,7 +15,6 @@
 import { Hono, type Context, type ErrorHandler } from "hono";
 import {
   CreateFeedback,
-  CreateReply,
   CreateReviewer,
   ReportRenderError,
   UpdateFeedback,
@@ -56,7 +55,7 @@ export interface SessionRoutesOptions {
   /** Called after any change that alters the session's summary (cloud: sync the index). */
   onSessionChanged?(id: string): void;
   /**
-   * Hand every human comment, edit, and reply to the agent as it happens
+   * Hand every human comment and edit to the agent as it happens
    * instead of waiting for "Send to agent" (cloud: comments are already
    * shared with everyone the moment they are saved, so there is no outbox).
    */
@@ -254,11 +253,10 @@ export function sessionRoutes(opts: SessionRoutesOptions): Hono {
 
   app.post("/:id/feedback", async (c) => {
     const body = CreateFeedback.parse(await c.req.json());
-    // Only agents (and the local owner path) write as the agent or the system.
-    const [id, me] = await as(c, body.author === "human" ? "review" : "author");
+    const [id, me] = await as(c, "review");
     const item = await store.createFeedback(id, body, me);
     broadcast({ type: "feedback.changed", sessionId: id, feedbackId: item.id });
-    if (body.author === "human") await deliverNow(id, item.id, me);
+    await deliverNow(id, item.id, me);
     opts.onSessionChanged?.(id);
     return c.json(item, 201);
   });
@@ -284,17 +282,6 @@ export function sessionRoutes(opts: SessionRoutesOptions): Hono {
     broadcast({ type: "feedback.changed", sessionId: id, feedbackId: fid });
     opts.onSessionChanged?.(id);
     return c.json({ ok: true });
-  });
-
-  app.post("/:id/feedback/:fid/replies", async (c) => {
-    const { author, body } = CreateReply.parse(await c.req.json());
-    const [id, me] = await as(c, author === "human" ? "review" : "author");
-    const fid = c.req.param("fid");
-    const item = await store.addReply(id, fid, author, body, me);
-    broadcast({ type: "feedback.changed", sessionId: id, feedbackId: fid });
-    // The whole thread goes again, so the agent reads the reply in context.
-    if (author === "human") await deliverNow(id, fid, me);
-    return c.json(item);
   });
 
   /** Viewer-side render failure (mermaid, chart, asset, runtime, component). */

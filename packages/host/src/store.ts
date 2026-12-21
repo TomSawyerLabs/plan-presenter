@@ -298,8 +298,8 @@ export class SessionStore<B extends SessionBackend = SessionBackend> {
   }
 
   /**
-   * Rename a reviewer. The name is copied onto their existing feedback and
-   * replies too, so feedback.json stays self-describing for agents reading it
+   * Rename a reviewer. The name is copied onto their existing feedback
+   * (and any stored replies) too, so feedback.json stays self-describing for agents reading it
    * directly.
    */
   updateReviewer(id: string, reviewerId: string, patch: UpdateReviewer): Promise<Reviewer> {
@@ -588,7 +588,7 @@ export class SessionStore<B extends SessionBackend = SessionBackend> {
   /**
    * The optional `reviewer` on the mutators below is the viewer making the
    * request (an invite-token holder, or a signed-in cloud user). With one, new
-   * items/replies are stamped with `{id, name}`, edits and deletes are limited
+   * items are stamped with `{id, name}`, edits and deletes are limited
    * to their own items unless they moderate, and "send" batches only their
    * items. Without one (the owner path) behaviour is unchanged.
    */
@@ -609,7 +609,7 @@ export class SessionStore<B extends SessionBackend = SessionBackend> {
       kind: input.kind,
       status: "open",
       author: input.author,
-      ...(reviewer && input.author === "human" && { reviewer: reviewerRef(reviewer) }),
+      ...(reviewer && { reviewer: reviewerRef(reviewer) }),
       anchor: input.anchor as Anchor,
       body: input.body,
       data: input.data,
@@ -665,41 +665,6 @@ export class SessionStore<B extends SessionBackend = SessionBackend> {
     });
   }
 
-  addReply(
-    id: string,
-    feedbackId: string,
-    author: "human" | "agent",
-    body: string,
-    reviewer?: Viewer,
-  ): Promise<Feedback> {
-    return this.locked(id, () => this.addReplyUnlocked(id, feedbackId, author, body, reviewer));
-  }
-
-  private async addReplyUnlocked(
-    id: string,
-    feedbackId: string,
-    author: "human" | "agent",
-    body: string,
-    reviewer?: Viewer,
-  ): Promise<Feedback> {
-    const file = await this.readFeedbackFile(id);
-    const item = file.items.find((f) => f.id === feedbackId);
-    if (!item) throw new NotFound(`feedback ${feedbackId}`);
-    // Replies are conversation, not edits: a reviewer may reply on anyone's item.
-    item.replies.push({
-      id: newId("r"),
-      author,
-      ...(reviewer && author === "human" && { reviewer: reviewerRef(reviewer) }),
-      body,
-      createdAt: now(),
-    });
-    if (author === "agent" && item.status === "open") item.status = "acknowledged";
-    item.updatedAt = now();
-    await this.writeFeedbackFile(id, file);
-    await this.touch(id, reviewer && { reviewerId: reviewer.id });
-    return item;
-  }
-
   /**
    * "Send to agent": stamp every un-batched item with a new batch number and
    * flip the session to `reviewed`. Returns the batch number and its items.
@@ -735,10 +700,10 @@ export class SessionStore<B extends SessionBackend = SessionBackend> {
   }
 
   /**
-   * Hand one item to the agent on its own (cloud: every comment, edit, and
-   * reply goes as it happens): stamp it with a new batch number, so `pp wait`
+   * Hand one item to the agent on its own (cloud: every comment and edit
+   * goes as it happens): stamp it with a new batch number, so `pp wait`
    * returns it, now or on the next wait. Re-stamping an item already
-   * delivered delivers it again with its current text and replies.
+   * delivered delivers it again with its current text.
    */
   deliver(id: string, feedbackId: string): Promise<number> {
     return this.locked(id, async () => {

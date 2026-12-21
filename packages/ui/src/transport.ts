@@ -52,7 +52,6 @@ export interface Transport {
   createFeedback(id: string, input: CreateFeedback): Promise<Feedback>;
   updateFeedback(id: string, feedbackId: string, patch: UpdateFeedback): Promise<Feedback>;
   deleteFeedback(id: string, feedbackId: string): Promise<void>;
-  reply(id: string, feedbackId: string, body: string): Promise<Feedback>;
   /** "Send to agent": batch all pending feedback (a reviewer sends only theirs). */
   send(id: string): Promise<{ batch: number; items: Feedback[] }>;
   /** "Mark as read": clear this viewer's "updated since you sent" highlights. */
@@ -255,12 +254,6 @@ export class HttpTransport implements Transport {
   }
   async deleteFeedback(id: string, feedbackId: string) {
     await this.req(`/api/sessions/${enc(id)}/feedback/${enc(feedbackId)}`, { method: "DELETE" });
-  }
-  reply(id: string, feedbackId: string, body: string) {
-    return this.req<Feedback>(`/api/sessions/${enc(id)}/feedback/${enc(feedbackId)}/replies`, {
-      method: "POST",
-      body: JSON.stringify({ author: "human", body }),
-    });
   }
   send(id: string) {
     return this.req<{ batch: number; items: Feedback[] }>(`/api/sessions/${enc(id)}/send`, {

@@ -83,9 +83,6 @@ describe("SessionStore", () => {
     expect((await store.listFeedback(m.id, { since: 1 })).map((f) => f.id)).toEqual([f3.id]);
     expect((await store.listFeedback(m.id, { batch: 1 })).length).toBe(2);
 
-    const replied = await store.addReply(m.id, f1.id, "agent", "done");
-    expect(replied.status).toBe("acknowledged");
-    expect(replied.replies[0]?.body).toBe("done");
     const resolved = await store.updateFeedback(m.id, f1.id, { status: "resolved" });
     expect(resolved.status).toBe("resolved");
     expect((await store.listFeedback(m.id, { status: "open" })).map((f) => f.id)).toEqual([

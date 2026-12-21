@@ -71,9 +71,8 @@ pp review <session> --open             # uploads the folder's changes, then as u
 Every other command (`wait`, `feedback`, `resolve`, …) works unchanged and
 finds the session's remote itself. Folder links show as copyable paths.
 
-There is no "Send to agent" on a cloud instance: comments are shared with
-everyone the moment they are saved, so each comment, reworded comment, and
-reply goes to `pp wait` as it happens (a reply with its whole thread).
+There is no "Send to agent" on a cloud instance: saving a new or
+edited comment shares it with everyone and sends it to `pp wait`.
 
 The UI detects the mode from `/api/health`. Develop and test with:
 
@@ -314,7 +313,12 @@ the session summary carries `agentWaiting` (with a few seconds' grace between
 one 25 s poll and the next) and `deliveredBatch`, and an `agent.waiting` event
 announces each change.
 
-The agent replies in the document, not in a comment thread. Each block also
+plan-presenter collects feedback; it is not a place for conversations. Nobody
+can reply to a comment in either mode: people leave, edit, or delete their own
+comments, and the agent responds by changing the document. (Replies stored
+by older versions stay visible, read-only.)
+
+To make those changes easy to find, each block also
 gets a hash of its whole source, and "Send to agent" snapshots those hashes
 for that viewer (the owner, or each invited reviewer separately). Blocks the
 agent adds or changes afterwards are marked **updated** (only the innermost

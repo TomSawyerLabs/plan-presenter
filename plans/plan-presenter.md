@@ -315,7 +315,7 @@ Designed so the UI + host packages can later be embedded natively in t3code.
 - Auth token + HTTPS mode for LAN/remote use.
 - Shiki code highlighting; image lightbox; keyboard navigation between blocks.
 - t3code native integration: MCP toolkit `plan/` (tools: plan_open, plan_wait,
-  plan_reply), contract module, `RightPanelKind` "plan", `Transport` over Effect
+  plan_resolve), contract module, `RightPanelKind` "plan", `Transport` over Effect
   RPC, feedback -> `thread.turn.start`.
   Parallel wiring a new toolkit needs (from the survey): tool descriptions for the
   agent prompt in `apps/server/src/provider/CodexDeveloperInstructions.ts`; per-toolkit
@@ -423,8 +423,8 @@ context that was missed.
   (the edit is the answer), writes the answer to a question into the page where it
   was asked, or asks back with a `<Question>` placed next to the block. Anything the
   human needs to read goes in a page; anything that does not matter is not said.
-- `pp reply` leaves the agent loop (SKILL.md, digest footer). The command stays for
-  compatibility and prints a reminder that replies are easy to miss.
+- `pp reply` leaves the agent loop (SKILL.md, digest footer). Superseded 2026-12-21:
+  replying is gone entirely (see "Feedback only, no replies").
 - The human finds the agent's responses through **"changed since you sent"
   highlighting**: at each "Send to agent" (and "I'm done reviewing") the host
   snapshots every page's block content hashes for that viewer (owner or invited
@@ -502,3 +502,29 @@ send is just "ready, go".
       pickup + an agent long-poll it flipped live to "Your agent has them."
 - [ ] merge `honest-send` into master and restart the running host (port 27411) —
       left to Cameron
+
+## Feedback only, no replies (2026-12-21, branch `t3/plan-presenter-feedback-only`)
+
+**Ask (Cameron):** "plans isn't really meant to be a place for conversations. just
+feedback." An agent had drafted a reply to a teammate's comment and offered to post it.
+
+**Decisions**
+
+- Nobody can reply to a comment, local or cloud, person or agent: no Reply button, no
+  `pp reply`, no `/replies` route (404), no `addReply`. No compatibility path.
+- `POST /feedback` accepts only `author: "human"` (400 otherwise), so an agent cannot
+  leave a sidebar item as itself either. Render errors have their own route.
+- People still leave, reword, resolve, and delete their own feedback.
+- SKILL.md and the digest footer tell agents not to draft or offer replies.
+- The "agent replied" tag is now "seen by agent" (`acknowledged` comes only from `pp ack`).
+- Stored replies are kept and shown read-only, in the sidebar and in the agent's digest.
+  October's evidence above is why: some hold context no page has. Nothing was deleted.
+
+**Progress**
+
+- [x] protocol, host, UI, CLI, SKILL.md, README, tests
+- [ ] Cameron's yes to push to master (deploys the cloud instance) and to release
+
+**Open question**
+
+1. Stored replies: keep showing them read-only (built, recommended), or hide them?

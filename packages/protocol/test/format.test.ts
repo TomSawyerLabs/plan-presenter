@@ -26,7 +26,7 @@ const base = {
 };
 
 describe("formatFeedbackMarkdown", () => {
-  test("renders items grouped by page with lines, excerpt, selection and replies", () => {
+  test("renders items grouped by page with lines, excerpt, selection and stored replies", () => {
     const items: Feedback[] = [
       {
         ...base,
@@ -71,6 +71,7 @@ describe("formatFeedbackMarkdown", () => {
     expect(md).toContain("- agent: Done");
     expect(md).toContain("### ANSWER · target #queue · id fb_2");
     expect(md).toContain("Selected: NATS");
+    expect(md).toContain("there are no replies to post or offer");
   });
 
   test("empty", () => {
@@ -120,7 +121,7 @@ describe("formatFeedbackMarkdown reviewers", () => {
     targetId: null,
   };
 
-  test("names the reviewer on each item and reply, and counts per reviewer", () => {
+  test("names the reviewer on each item and stored reply, and counts per reviewer", () => {
     const items: Feedback[] = [
       {
         ...base,

@@ -127,9 +127,9 @@ export function FeedbackSidebar({ focusedId, onFocus }: FeedbackSidebarProps) {
       {isCloud ? (
         <div className="pp-send">
           <div className="pp-muted pp-small">
-            Click anything on the page to comment. Comments are shared with everyone as soon as you
-            save them
-            {session?.agentWaiting ? ", and the agent sees each one right away." : "."}
+            Click anything in the document to comment. Saved comments are shared with everyone
+            {session?.agentWaiting ? " and sent to the agent." : "."} Any updates appear in the
+            document, not here.
           </div>
           {reviewers.length > 0 && <ReviewerStrip reviewers={reviewers} meId={reviewer?.id} />}
         </div>
@@ -181,7 +181,7 @@ export function FeedbackSidebar({ focusedId, onFocus }: FeedbackSidebarProps) {
           <div className="pp-empty pp-small">
             {filter === "open" && human.length > 0
               ? isCloud
-                ? "Nothing open."
+                ? "No open comments. Any updates are in the document."
                 : "Nothing open. The agent's answers are in the document, highlighted as updated."
               : "Nothing here yet."}
           </div>
@@ -263,11 +263,9 @@ function FeedbackCard({
   orphaned: boolean;
   onFocus: () => void;
 }) {
-  const { updateFeedback, deleteFeedback, reply, reviewer: me, canModerate } = useSession();
+  const { updateFeedback, deleteFeedback, reviewer: me, canModerate } = useSession();
   // The owner and moderators may act on anything; a reviewer only on their own.
   const own = canModerate || item.reviewer?.id === me?.id;
-  const [replyText, setReplyText] = useState("");
-  const [replying, setReplying] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editText, setEditText] = useState(item.body);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -278,17 +276,6 @@ function FeedbackCard({
   }, [focused]);
 
   const resolved = item.status === "resolved";
-  const sendReply = async () => {
-    if (!replyText.trim()) return;
-    try {
-      await reply(item.id, replyText.trim());
-    } catch {
-      return; // the session notice shows the failure; keep the text so nothing is lost
-    }
-    setReplyText("");
-    setReplying(false);
-  };
-
   const saveEdit = async () => {
     const clean = editText.trim();
     if (!clean && item.kind !== "approve" && item.kind !== "reject") return;
@@ -331,7 +318,7 @@ function FeedbackCard({
             {me && item.reviewer.id === me.id ? "you" : reviewerName(item.reviewer)}
           </span>
         )}
-        {item.status === "acknowledged" && <span className="pp-tag">agent replied</span>}
+        {item.status === "acknowledged" && <span className="pp-tag">seen by agent</span>}
         {resolved && <span className="pp-tag pp-tag-ok">resolved</span>}
         {orphaned && <span className="pp-tag pp-tag-warn">block changed</span>}
       </div>
@@ -365,6 +352,7 @@ function FeedbackCard({
       ) : (
         item.body && <div className="pp-fb-body">{item.body}</div>
       )}
+      {/* Left by older versions; nobody can add to them. */}
       {item.replies.length > 0 && (
         <div className="pp-fb-replies">
           {item.replies.map((r) => (
@@ -382,24 +370,7 @@ function FeedbackCard({
         </div>
       )}
       <div className="pp-fb-actions pp-row">
-        {replying ? (
-          <>
-            <input
-              className="pp-input"
-              value={replyText}
-              placeholder="Reply…"
-              autoFocus
-              onChange={(e) => setReplyText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") void sendReply();
-                if (e.key === "Escape") setReplying(false);
-              }}
-            />
-            <button type="button" className="pp-button" onClick={sendReply}>
-              Send
-            </button>
-          </>
-        ) : confirmDelete ? (
+        {confirmDelete ? (
           <>
             <span className="pp-small pp-muted">Delete comment?</span>
             <button
@@ -422,9 +393,6 @@ function FeedbackCard({
           </>
         ) : (
           <>
-            <button type="button" className="pp-link-button" onClick={() => setReplying(true)}>
-              Reply
-            </button>
             {own && item.kind !== "answer" && !editing && (
               <button
                 type="button"

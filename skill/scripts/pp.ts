@@ -77,7 +77,6 @@ const USAGE = `pp - agent CLI for plan-presenter
   pp wait <session> [--timeout 9m] [--any] block until the human sends feedback; prints it
   pp errors <session> [--all]              render errors (compile/mermaid/chart/asset/...)
   pp feedback <session> [--open|--batch N|--since N|--json]
-  pp reply <session> <id> "<text>"         sidebar reply (rarely read; answer in the page instead)
   pp resolve <session> <id>...             mark items resolved
   pp ack <session> <id>...                 mark items acknowledged
   pp close <session>                       close the session
@@ -766,20 +765,6 @@ async function main(): Promise<void> {
       if (!flags.json) return out(await feedbackMd(id, q.toString()));
       const res = await api<unknown>(`/api/sessions/${encodeURIComponent(id)}/feedback?${q}`);
       out(JSON.stringify(res, null, 2));
-      return;
-    }
-
-    case "reply": {
-      const id = need(1, "session");
-      await useSession(id);
-      const fid = need(2, "feedback id");
-      const body = need(3, "text");
-      await api(
-        `/api/sessions/${encodeURIComponent(id)}/feedback/${encodeURIComponent(fid)}/replies`,
-        { method: "POST", body: JSON.stringify({ author: "agent", body }) },
-      );
-      out(`replied to ${fid}`);
-      note("the human reads the pages, not replies; anything they need belongs in the page.");
       return;
     }
 

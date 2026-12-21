@@ -18,6 +18,22 @@ const comment = (body: string) => ({
   author: "human" as const,
 });
 
+/** Put a reply on an item the way versions with replying stored it. */
+function storeReply(feedbackId: string, reviewer: { id: string; name?: string }) {
+  const path = join(root, "s", "feedback.json");
+  const file = JSON.parse(readFileSync(path, "utf8")) as { items: Feedback[] };
+  file.items
+    .find((f) => f.id === feedbackId)!
+    .replies.push({
+      id: "r_old",
+      author: "human",
+      reviewer,
+      body: "and again",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    });
+  writeFileSync(path, JSON.stringify(file));
+}
+
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "pp-rev-"));
   store = new SessionStore(new FsSessionBackend(root));
@@ -50,17 +66,12 @@ describe("reviewers in the store", () => {
     expect(summary.reviewers.some((r) => "token" in r)).toBe(false);
   });
 
-  test("feedback and replies are stamped with the reviewer; the owner path is not", async () => {
+  test("feedback is stamped with the reviewer; the owner path is not", async () => {
     const chris = await store.createReviewer("s", { name: "Chris" });
     const mine = await store.createFeedback("s", comment("from chris"), chris);
     const owner = await store.createFeedback("s", comment("from owner"));
     expect(mine.reviewer).toEqual({ id: chris.id, name: "Chris" });
     expect(owner.reviewer).toBeUndefined();
-
-    const replied = await store.addReply("s", owner.id, "human", "me too", chris);
-    expect(replied.replies[0]?.reviewer).toEqual({ id: chris.id, name: "Chris" });
-    const agentReply = await store.addReply("s", mine.id, "agent", "ok", chris);
-    expect(agentReply.replies[0]?.reviewer).toBeUndefined();
 
     const seen = (await store.listReviewers("s")).find((r) => r.id === chris.id)!;
     expect(seen.lastSeenAt).toBeDefined();
@@ -89,11 +100,11 @@ describe("reviewers in the store", () => {
     expect((await store.listFeedback("s")).map((f) => f.id)).toEqual([o.id]);
   });
 
-  test("renaming copies the name onto existing items and replies", async () => {
+  test("renaming copies the name onto existing items and stored replies", async () => {
     const r = await store.createReviewer("s", {});
     const f = await store.createFeedback("s", comment("hi"), r);
     expect(f.reviewer).toEqual({ id: r.id });
-    await store.addReply("s", f.id, "human", "and again", r);
+    storeReply(f.id, { id: r.id });
     const renamed = await store.updateReviewer("s", r.id, { name: "Chris" });
     expect(renamed.name).toBe("Chris");
     const [item] = await store.listFeedback("s");
@@ -132,7 +143,6 @@ describe("reviewers in the store", () => {
     expect(r.lastSeenAt).toBeDefined();
     const item = await store.createFeedback("s", comment("mine"), ana);
     expect(item.reviewer).toEqual({ id: "u_ana", name: "Ana" });
-    await store.addReply("s", item.id, "human", "follow up", ana);
 
     await store.ensureReviewer("s", { ...ana, name: "Ana B" });
     const list = await store.listReviewers("s");
@@ -140,7 +150,6 @@ describe("reviewers in the store", () => {
     expect(list[0]!.name).toBe("Ana B");
     const [afterRename] = await store.listFeedback("s");
     expect(afterRename!.reviewer).toEqual({ id: "u_ana", name: "Ana B" });
-    expect(afterRename!.replies[0]!.reviewer).toEqual({ id: "u_ana", name: "Ana B" });
     // A token-less record never matches a token lookup.
     expect(await store.findReviewerByToken("s", "undefined")).toBeNull();
 
@@ -307,6 +316,14 @@ describe("reviewer tokens over HTTP", () => {
     expect(
       (await app.request("/api/sessions/s/delivered", json("POST", { through: 1 }))).status,
     ).toBe(200);
+
+    // Feedback only: there is no way to reply, and agents cannot leave items.
+    const reply = json("POST", { author: "human", body: "me too" }, chris.token);
+    expect((await app.request(`/api/sessions/s/feedback/${item.id}/replies`, reply)).status).toBe(
+      404,
+    );
+    const asAgent = json("POST", { ...comment("answer"), author: "agent" });
+    expect((await app.request("/api/sessions/s/feedback", asAgent)).status).toBe(400);
 
     // The markdown the agent reads names the reviewer.
     const md = await (await app.request("/api/sessions/s/feedback?format=md")).text();
