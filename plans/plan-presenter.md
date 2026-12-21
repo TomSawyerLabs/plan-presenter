@@ -525,4 +525,6 @@ feedback." An agent had drafted a reply to a teammate's comment and offered to p
 
 - [x] protocol, host, UI, CLI, SKILL.md, README, tests
 - [x] Cameron's yes to push to master and release ("Yes, OK to publish")
-- [ ] v0.4.2 released, prod checked
+- [x] v0.4.2 released 2026-12-21 (bump 3d09bf5, CI green, prod `/api/health` 0.4.2 with no
+      Reply box in the live bundle, release run 50914749505 green, 27 assets, latest manifest
+      0.4.2, released skill has no `pp reply`)
